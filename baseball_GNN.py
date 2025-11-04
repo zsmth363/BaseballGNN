@@ -1,4 +1,3 @@
-
 import pandas as pd
 import torch
 import torch.nn as nn
@@ -8,6 +7,7 @@ from torch_geometric.nn import GATConv
 from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import roc_auc_score
 
+# Fetches One Week of Data
 start_date = '2023-07-01'
 end_date = '2023-07-07'
 
@@ -55,7 +55,8 @@ for b, idx in batters_map.items():
 for p, idx in pitchers_map.items():
     if p in pitcher_stats_scaled.index:
         node_features[idx] = torch.tensor(pitcher_stats_scaled.loc[p].values, dtype=torch.float)
-
+      
+# Edge creation
 edge_index = []
 y = []
 
@@ -68,6 +69,7 @@ for _, row in data.iterrows():
 edge_index = torch.tensor(edge_index, dtype=torch.long).t().contiguous()  # [2, num_edges]
 y = torch.tensor(y, dtype=torch.float)  # [num_edges]
 
+# GNN
 class BatterPitcherEdgeGNN(nn.Module):
     def __init__(self, in_channels, hidden_channels):
         super().__init__()
@@ -88,6 +90,7 @@ model = BatterPitcherEdgeGNN(in_channels=3, hidden_channels=16)
 optimizer = torch.optim.Adam(model.parameters(), lr=0.01)
 criterion = nn.BCELoss()
 
+# Start of Training
 print("Training")
 for epoch in range(50):
     model.train()
@@ -99,10 +102,11 @@ for epoch in range(50):
     if epoch % 10 == 0:
         print(f"Epoch {epoch}, Loss: {loss.item():.4f}")
 
-
+# Model Evauluation
 model.eval()
 with torch.no_grad():
     pred = model(node_features, edge_index).numpy()
 
 auc = roc_auc_score(y.numpy(), pred)
 print(f"Hit Prediction AUC : {auc:.4f}")
+
