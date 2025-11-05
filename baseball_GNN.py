@@ -63,11 +63,23 @@ y = []
 for _, row in data.iterrows():
     b_idx = batters_map[row['batter']]
     p_idx = pitchers_map[row['pitcher']]
-    edge_index.append([b_idx, p_idx])
+    edge_index.append([p_idx, b_idx])
     y.append(row['hit'])
 
 edge_index = torch.tensor(edge_index, dtype=torch.long).t().contiguous()  # [2, num_edges]
 y = torch.tensor(y, dtype=torch.float)  # [num_edges]
+
+# Split of taining and test data
+num_edges = edge_index.size(1)
+indices = torch.randperm(num_edges)
+train_size = int(0.8 * num_edges)
+train_idx = indices[:train_size]
+test_idx = indices[train_size:]
+
+edge_index_train = edge_index[:, train_idx]
+edge_index_test = edge_index[:, test_idx]
+y_train = y[train_idx]
+y_test = y[test_idx]
 
 # GNN
 class BatterPitcherEdgeGNN(nn.Module):
