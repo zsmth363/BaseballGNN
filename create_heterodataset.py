@@ -1,39 +1,143 @@
 import torch
-from torch_geometric.data import HeteroData
+from torch_geometric.data import HeteroData, DataLoader
+from torch_geometric.transforms import RandomLinkSplit
+from torch_geometric.utils import to_undirected
 import os
+import numpy as np
 import pandas as pd
 
-def main():
-    path_to_data = ".\\data\\gnn_data"
 
-    pitching_files = [_ for _ in os.listdir(path_to_data) if "pitching" in _]
-    batting_files = [_ for _ in os.listdir(path_to_data) if "batting" in _]
-    pitch_seq_files = [_ for _ in os.listdir(path_to_data) if "obp" in _]
+
+def load_all_data(path, train_seasons, val_season, test_season):
+
+    all_files = os.listdir(path)
+
+    # Build global ID mappings (stable across all seasons)
+    pmapping, bmapping = build_global_mappings(all_files, path)
+
+    # Build training graph from multiple seasons combined
+    train_graph = build_multi_season_graph(train_seasons, path, pmapping, bmapping)
+
+    # Build validation & test graphs (single-season)
+    val_graph  = build_season_graph(val_season, path, pmapping, bmapping)
+    test_graph = build_season_graph(test_season, path, pmapping, bmapping)
+
+    return train_graph, val_graph, test_graph
+
+def build_multi_season_graph(seasons, path, pmapping, bmapping):
+
+    num_pitchers = len(pmapping)
+    num_batters  = len(bmapping)
+
+    # Global feature matrices (same shape every season!)
+    pitcher_x = torch.zeros((num_pitchers, 5), dtype=torch.float32)
+    batter_x  = torch.zeros((num_batters, 9), dtype=torch.float32)
+
+    edge_list = []
+    attr_list = []
+
+    for season in seasons:
+        g = build_season_graph(season, path, pmapping, bmapping)
+
+        # Aggregate features across seasons
+        pitcher_x = pitcher_x + g["pitcher"].x
+        batter_x  = batter_x  + g["batter"].x
+
+        # Collect edges
+        edge_list.append(g["pitcher", "obp", "batter"].edge_index)
+        attr_list.append(g["pitcher", "obp", "batter"].y)
+
+    # Finalize train graph
+    data = HeteroData()
+
+    data["pitcher"].x = pitcher_x / len(seasons)
+    data["batter"].x  = batter_x  / len(seasons)
+
+    # Merge edges
+    edge_index = torch.cat(edge_list, dim=1)
+    data["pitcher", "obp", "batter"].edge_index = edge_index
+    data["pitcher", "obp", "batter"].y = torch.cat(attr_list)
+
+    # Add reverse edges
+    data["batter", "rev_obp", "pitcher"].edge_index = edge_index.flip(0).clone()
+
+    return data
+
+def build_season_graph(season, path, pmapping, bmapping):
+
+    pitching_files = [f for f in os.listdir(path) if season in f and "pitching" in f]
+    batting_files  = [f for f in os.listdir(path) if season in f and "batting"  in f]
+    obp_files      = [f for f in os.listdir(path) if season in f and "obp"      in f]
 
     data = HeteroData()
 
-    for pfile,bfile,sfile in zip(pitching_files,batting_files,pitch_seq_files):
-        print(pfile)
-        pitching_feats, pmapping = read_node_csv(os.path.join(path_to_data,pfile),"pitcher","ID")
-        batting_feats, bmapping = read_node_csv(os.path.join(path_to_data,bfile),"batter","ID")
-        edge_index, edge_attr = read_edge_csv(os.path.join(path_to_data,sfile))
-        data["pitcher"].x = pitching_feats
-        data["batter"].x = batting_feats
-        data["pitcher","obp", "batter"].edge_index = edge_index
-        data["batter","obp","pitcher"].edge_index = edge_index.flip(0)
+    # Build aligned, global-feature matrices (zero-filled for missing players)
+    data["pitcher"].x = load_node_features_aligned(pitching_files, path, pmapping, 5)
+    data["batter"].x  = load_node_features_aligned(batting_files,  path, bmapping, 9)
 
-def read_node_csv(path, node_type, index_col,**kwargs):
-    df = pd.read_csv(path, index_col=index_col, **kwargs)
-    mapping = {index: i for i, index in enumerate(df.index.unique())}
-    feats = torch.tensor(df.values)
-    return feats,mapping
+    # Build edges
+    edge_index, edge_attr = load_edges(obp_files, path, pmapping, bmapping)
+    data["pitcher", "obp", "batter"].edge_index = edge_index
+    data["pitcher", "obp", "batter"].y = edge_attr
 
-def read_edge_csv(path):
-    df = pd.read_csv(path)
-    edge_index = torch.tensor(df[["pitcher","batter"]].values).t()
-    edge_attr = torch.tensor(df["obp"].values)
+    # Add reverse edges
+    data["batter", "rev_obp", "pitcher"].edge_index = edge_index.flip(0).clone()
+
+    return data
+
+def load_node_features_aligned(files, path, mapping, feature_dim):
+
+    x = torch.zeros((len(mapping), feature_dim), dtype=torch.float32)
+
+    for f in files:
+        df = pd.read_csv(os.path.join(path, f))
+
+        for _, row in df.iterrows():
+            idx = mapping[row["ID"]]  # global index
+            feats = torch.tensor(row.drop(labels=["ID"]).values,
+                                 dtype=torch.float32)
+            x[idx] = feats
+
+    return x
+
+def load_edges(files, path, pmapping, bmapping):
+
+    edge_list = []
+    attr_list = []
+
+    for f in files:
+        df = pd.read_csv(os.path.join(path, f))
+        df["pitcher"] = df["pitcher"].map(pmapping)
+        df["batter"]  = df["batter"].map(bmapping)
+
+        edge_list.append(df[["pitcher", "batter"]].values)
+        attr_list.append(df["obp"].values)
+
+    if len(edge_list) == 0:
+        # No edges; return empty tensor
+        return torch.zeros((2,0), dtype=torch.long), torch.zeros((0,), dtype=torch.float32)
+
+    edge_index = torch.tensor(np.vstack(edge_list), dtype=torch.long).T
+    edge_attr  = torch.tensor(np.concatenate(attr_list), dtype=torch.float32)
+
     return edge_index, edge_attr
 
 
-if __name__ == "__main__":
-    main()
+
+def build_global_mappings(all_files, path):
+    p_ids = set()
+    b_ids = set()
+
+    for f in all_files:
+        if "pitching" in f:
+            df = pd.read_csv(os.path.join(path, f))
+            p_ids.update(df["ID"].unique())
+        if "batting" in f:
+            df = pd.read_csv(os.path.join(path, f))
+            b_ids.update(df["ID"].unique())
+
+    pmapping = {pid: i for i, pid in enumerate(sorted(p_ids))}
+    bmapping = {bid: i for i, bid in enumerate(sorted(b_ids))}
+
+    return pmapping, bmapping
+
