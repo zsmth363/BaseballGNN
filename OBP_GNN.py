@@ -41,4 +41,4 @@ class OBPGraphModel(nn.Module):
         h_src = x_dict["pitcher"][src]
         h_dst = x_dict["batter"][dst]
         h = torch.cat([h_src, h_dst], dim=-1)
-        return self.edge_mlp(h).squeeze(-1)
+        return self.edge_mlp(h).squeeze(-1),src,dst

@@ -28,11 +28,11 @@ def main():
     season = 2015
     while season < 2026:
         
-        data = pb.pitching_stats(season,qual=50)
-        # data.to_csv(os.path.join(write_path,f"{season}_pitching_data.csv"),index=False)
-        fg_ids = data.IDfg.to_list()
-        id_df = pb.playerid_reverse_lookup(fg_ids,key_type="fangraphs")
-        id_df.to_csv(os.path.join(id_path,f"{str(season)}_batting_ids.csv"),index=False)
+        pitching_data = pb.pitching_stats(season,qual=50)
+        pitching_data.to_csv(os.path.join(write_path,f"{season}_pitching_data.csv"),index=False)
+
+        batting_data = pb.batting_stats(season,qual=50)
+        batting_data.to_csv(os.path.join(write_path,f"{season}_batting_data.csv"),index=False)
         season += 1
         
         
