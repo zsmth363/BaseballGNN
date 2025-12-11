@@ -10,7 +10,7 @@ import pandas as pd
 
 def load_all_data(path, train_seasons, val_season, test_season):
 
-    seasons = train_seasons + [val_season, test_season]
+    seasons = train_seasons + [val_season, test_season, str(int(test_season)+1)] # Need to include ids for the target season of the test graph
     all_files = [_ for _ in os.listdir(path) if any(season in _ for season in seasons)]
 
     # Build global ID mappings (stable across all seasons)
@@ -23,7 +23,7 @@ def load_all_data(path, train_seasons, val_season, test_season):
     val_graph  = build_season_graph(val_season, path, pmapping, bmapping)[0]
     test_graph = build_season_graph(test_season, path, pmapping, bmapping)[0]
 
-    return train_graph, val_graph, test_graph
+    return train_graph, val_graph, test_graph, pmapping, bmapping
 
 def build_multi_season_graph(seasons, path, pmapping, bmapping):
 
@@ -80,7 +80,7 @@ def build_season_graph(season, path, pmapping, bmapping):
 
     pitching_files = [f for f in os.listdir(path) if season in f and "pitching" in f]
     batting_files  = [f for f in os.listdir(path) if season in f and "batting"  in f]
-    obp_files      = [f for f in os.listdir(path) if season in f and "obp"      in f]
+    obp_files      = [f for f in os.listdir(path) if str(int(season)+1) in f and "obp"      in f] # Need to use the obp of the next season as targets
 
     data = HeteroData()
 
