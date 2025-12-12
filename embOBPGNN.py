@@ -18,6 +18,10 @@ class OBPGraphModelWithEmbeddings(nn.Module):
         self.num_batters  = num_batters
         self.embed_dim    = embed_dim
 
+        self.global_bias = nn.Parameter(torch.zeros(1))
+        self.pitcher_bias = nn.Embedding(num_pitchers, 1)
+        self.batter_bias  = nn.Embedding(num_batters, 1)
+
         # Learnable per-player embeddings
         self.pitcher_embed = nn.Embedding(num_pitchers, embed_dim)
         self.batter_embed  = nn.Embedding(num_batters,  embed_dim)
@@ -83,4 +87,7 @@ class OBPGraphModelWithEmbeddings(nn.Module):
         h_src = x_dict["pitcher"][src]
         h_dst = x_dict["batter"][dst]
         h = torch.cat([h_src, h_dst], dim=-1)
-        return self.edge_mlp(h).squeeze(-1),src,dst
+        base = self.edge_mlp(h).squeeze(-1)
+        p_bias = self.pitcher_bias(src).squeeze(-1)
+        b_bias = self.batter_bias(dst).squeeze(-1)  
+        return self.global_bias + base + p_bias + b_bias,src,dst

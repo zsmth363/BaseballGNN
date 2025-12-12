@@ -41,7 +41,7 @@ def main():
                            "RS/9", "E-F","K-BB%", "Pull%", "Cent%", "Oppo%", "Soft%", "Med%", "Hard%","kwERA", "TTO%"] # pitching fields
         
         pitching_df = GNN_data_preprocess(pitching_data,pitching_fields)
-        pitching_df.to_csv(os.path.join(preprocess_data_path,pfile),index=False)
+        # pitching_df.to_csv(os.path.join(preprocess_data_path,pfile),index=False)
 
         batting_data = pd.read_csv(os.path.join(path_to_data,bfile))
         batting_fields = ["IDfg", "Age", "G", "AB", "PA", "H", "1B", "2B", "3B", "HR", "R", "RBI","BB", "IBB",
@@ -53,11 +53,12 @@ def main():
                            "SF%", "SFv", "O-Swing%", "Z-Swing%", "Swing%","O-Contact%", "Z-Contact%", "Contact%",
                            "Zone%", "F-Strike%", "SwStr%","BsR","FA% (sc)","Pull%", "Cent%", "Oppo%","Soft%", "Med%", "Hard%","TTO%"] # batting fields
         batting_df = GNN_data_preprocess(batting_data,batting_fields)
-        batting_df.to_csv(os.path.join(preprocess_data_path,bfile),index=False)
+        # batting_df.to_csv(os.path.join(preprocess_data_path,bfile),index=False)
 
         
         # assert season in pfile and season in bfile, "Season does not match across pitching, batting, and pitch_sequence data files."
-        # data = pd.read_csv(os.path.join(path_to_data,sfile))
+        data = pd.read_csv(os.path.join(path_to_data,sfile))
+        print(len(data.columns))
         # edge_df = create_edge_tuples(pitching_df,batting_df,data)
         # edge_df.to_csv(os.path.join(preprocess_data_path,f"{season}_pitcher_obp_batter.csv"),index=False)
 
