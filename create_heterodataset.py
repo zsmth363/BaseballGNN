@@ -5,6 +5,7 @@ from torch_geometric.utils import to_undirected
 import os
 import numpy as np
 import pandas as pd
+from sklearn.preprocessing import StandardScaler
 
 
 
@@ -30,49 +31,46 @@ def build_multi_season_graph(seasons, path, pmapping, bmapping):
     num_pitchers = len(pmapping)
     num_batters  = len(bmapping)
 
-    # Global feature matrices (same shape every season!)
-    pitcher_x = torch.zeros((num_pitchers, 5), dtype=torch.float32)
-    batter_x  = torch.zeros((num_batters, 9), dtype=torch.float32)
+    pitching_dim = 76
+    batting_dim = 90
 
+    # ------------------------------------
+    # 1. Use *last* training season features,
+    #    NOT averages across all seasons.
+    # ------------------------------------
+    last_season = seasons[-1]
+    last_graph, _, _ = build_season_graph(
+        last_season, path, pmapping, bmapping
+    )
+    pitcher_x = last_graph["pitcher"].x
+    batter_x  = last_graph["batter"].x
+
+    # ------------------------------------
+    # 2. Concatenate edges from ALL training seasons
+    # ------------------------------------
     edge_list = []
     attr_list = []
 
-    pmask = torch.zeros(num_pitchers, dtype=torch.float32)
-    bmask = torch.zeros(num_batters, dtype=torch.float32)
-
     for season in seasons:
-        g, pmask_update, bmask_update = build_season_graph(season, path, pmapping, bmapping)
-
-        # Aggregate features across seasons
-        pitcher_x = pitcher_x + g["pitcher"].x
-        batter_x  = batter_x  + g["batter"].x
-
-        pmask += pmask_update
-        bmask += bmask_update
-
-        # Collect edges
+        g, _, _ = build_season_graph(season, path, pmapping, bmapping)
         edge_list.append(g["pitcher", "obp", "batter"].edge_index)
         attr_list.append(g["pitcher", "obp", "batter"].y)
 
-    # Finalize train graph
+    all_edge_index = torch.cat(edge_list, dim=1)
+    all_edge_attr  = torch.cat(attr_list, dim=0)
+
+    # ------------------------------------
+    # 3. Build final train graph
+    # ------------------------------------
     data = HeteroData()
+    data["pitcher"].x = pitcher_x
+    data["batter"].x  = batter_x
 
-    psafe = pmask.clone()
-    psafe[psafe == 0] = 1  # prevent division by zero
+    data["pitcher", "obp", "batter"].edge_index = all_edge_index
+    data["pitcher", "obp", "batter"].y = all_edge_attr
 
-    bsafe = bmask.clone()
-    bsafe[bsafe == 0] = 1  # prevent division by zero
-
-    data["pitcher"].x = pitcher_x / psafe.unsqueeze(1)
-    data["batter"].x  = batter_x  / bsafe.unsqueeze(1)
-
-    # Merge edges
-    edge_index = torch.cat(edge_list, dim=1)
-    data["pitcher", "obp", "batter"].edge_index = edge_index
-    data["pitcher", "obp", "batter"].y = torch.cat(attr_list)
-
-    # Add reverse edges
-    data["batter", "rev_obp", "pitcher"].edge_index = edge_index.flip(0).clone()
+    # Reverse edges
+    data["batter", "rev_obp", "pitcher"].edge_index = all_edge_index.flip(0).clone()
 
     return data
 
@@ -84,9 +82,12 @@ def build_season_graph(season, path, pmapping, bmapping):
 
     data = HeteroData()
 
+    pitching_dim = 76
+    batting_dim = 90
+
     # Build aligned, global-feature matrices (zero-filled for missing players)
-    data["pitcher"].x, pmask = load_node_features_aligned(pitching_files, path, pmapping, 5)
-    data["batter"].x, bmask  = load_node_features_aligned(batting_files,  path, bmapping, 9)
+    data["pitcher"].x, pmask = load_node_features_aligned(pitching_files, path, pmapping, pitching_dim)
+    data["batter"].x, bmask  = load_node_features_aligned(batting_files,  path, bmapping, batting_dim)
 
     # Build edges
     edge_index, edge_attr = load_edges(obp_files, path, pmapping, bmapping)
@@ -104,7 +105,9 @@ def load_node_features_aligned(files, path, mapping, feature_dim):
     mask = torch.zeros(len(mapping), dtype=torch.float32)
     for f in files:
         df = pd.read_csv(os.path.join(path, f))
+        if df.isnull().values.any():
 
+            print("DataFrame contains NaNs")
         for _, row in df.iterrows():
             idx = mapping[row["ID"]]  # global index
             feats = torch.tensor(row.drop(labels=["ID"]).values,
@@ -152,4 +155,41 @@ def build_global_mappings(all_files, path):
     bmapping = {bid: i for i, bid in enumerate(sorted(b_ids))}
 
     return pmapping, bmapping
+
+def scale_graph_features(train_graph, val_graph, test_graph):
+    # ---- Pitchers ----
+    p_train = train_graph["pitcher"].x.cpu().numpy()
+    p_scaler = StandardScaler()
+    p_scaler.fit(p_train)
+
+    train_graph["pitcher"].x = torch.from_numpy(
+        p_scaler.transform(p_train)
+    ).float()
+
+    val_graph["pitcher"].x = torch.from_numpy(
+        p_scaler.transform(val_graph["pitcher"].x.cpu().numpy())
+    ).float()
+
+    test_graph["pitcher"].x = torch.from_numpy(
+        p_scaler.transform(test_graph["pitcher"].x.cpu().numpy())
+    ).float()
+
+    # ---- Batters ----
+    b_train = train_graph["batter"].x.cpu().numpy()
+    b_scaler = StandardScaler()
+    b_scaler.fit(b_train)
+
+    train_graph["batter"].x = torch.from_numpy(
+        b_scaler.transform(b_train)
+    ).float()
+
+    val_graph["batter"].x = torch.from_numpy(
+        b_scaler.transform(val_graph["batter"].x.cpu().numpy())
+    ).float()
+
+    test_graph["batter"].x = torch.from_numpy(
+        b_scaler.transform(test_graph["batter"].x.cpu().numpy())
+    ).float()
+
+    return train_graph, val_graph, test_graph, p_scaler, b_scaler
 

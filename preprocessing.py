@@ -16,7 +16,9 @@ logger = logging.getLogger(__name__)
 
 def main():
     path_to_data = ".\\data"
-    preprocess_data_path = ".\\data\\gnn_data"
+    preprocess_data_path = ".\\data\\gnn_data_long"
+    if not os.path.exists(preprocess_data_path):
+        os.mkdir(preprocess_data_path)
 
     pitching_files = [_ for _ in os.listdir(path_to_data) if "pitching" in _]
     batting_files = [_ for _ in os.listdir(path_to_data) if "batting" in _]
@@ -28,20 +30,36 @@ def main():
         print(f"------Processing data for {season} season-------")
 
         pitching_data = pd.read_csv(os.path.join(path_to_data,pfile))
-        pitching_fields = ["IDfg","ERA","WHIP","K/BB","GB/FB","LOB%"] # pitching fields
+
+        pitching_fields = ["IDfg", "Age", "W", "L", "WAR", "ERA", "G", "GS", "CG", "ShO", "SV", "BS",
+                           "IP", "TBF", "H", "R", "ER", "HR", "BB", "IBB", "HBP", "WP", "BK",
+                           "SO", "GB", "FB", "LD", "IFFB", "Balls", "Strikes", "Pitches", "RS",
+                           "IFH", "BU", "BUH","K/9", "BB/9", "K/BB", "H/9", "HR/9", "AVG", "WHIP",
+                           "BABIP", "LOB%","FIP", "GB/FB", "LD%", "GB%", "FB%", "IFFB%", "HR/FB",
+                           "IFH%", "BUH%","Clutch","O-Swing%", "Z-Swing%", "Swing%", "O-Contact%",
+                           "Z-Contact%","Contact%", "Zone%", "F-Strike%", "SwStr%","K%", "BB%", "SIERA",
+                           "RS/9", "E-F","K-BB%", "Pull%", "Cent%", "Oppo%", "Soft%", "Med%", "Hard%","kwERA", "TTO%"] # pitching fields
+        
         pitching_df = GNN_data_preprocess(pitching_data,pitching_fields)
-        # pitching_df.to_csv(os.path.join(preprocess_data_path,pfile),index=False)
+        pitching_df.to_csv(os.path.join(preprocess_data_path,pfile),index=False)
 
         batting_data = pd.read_csv(os.path.join(path_to_data,bfile))
-        batting_fields = ["IDfg","AVG","OPS","SLG","OPS","BB%","K%","BB/K"] # batting fields
+        batting_fields = ["IDfg", "Age", "G", "AB", "PA", "H", "1B", "2B", "3B", "HR", "R", "RBI","BB", "IBB",
+                           "SO", "HBP", "SF", "SH", "GDP", "SB", "CS", "AVG","GB", "FB", "LD", "IFFB", "Pitches", 
+                           "Balls", "Strikes","IFH", "BU", "BUH","BB%", "K%", "BB/K", "OBP", "SLG", "OPS", "ISO", 
+                           "BABIP","GB/FB", "LD%", "GB%", "FB%", "IFFB%", "HR/FB", "IFH%", "BUH%","wOBA", "wRAA", 
+                           "wRC", "Bat", "Rep", "Pos", "RAR", "WAR","Spd", "wRC+", "WPA", "WPA/LI",
+                           "Clutch", "FB% (Pitch)", "FBv", "SL%", "SLv", "CT%", "CTv", "CB%", "CBv","CH%", "CHv",
+                           "SF%", "SFv", "O-Swing%", "Z-Swing%", "Swing%","O-Contact%", "Z-Contact%", "Contact%",
+                           "Zone%", "F-Strike%", "SwStr%","BsR","FA% (sc)","Pull%", "Cent%", "Oppo%","Soft%", "Med%", "Hard%","TTO%"] # batting fields
         batting_df = GNN_data_preprocess(batting_data,batting_fields)
-        # batting_df.to_csv(os.path.join(preprocess_data_path,bfile),index=False)
+        batting_df.to_csv(os.path.join(preprocess_data_path,bfile),index=False)
 
         
-        assert season in pfile and season in bfile, "Season does not match across pitching, batting, and pitch_sequence data files."
-        data = pd.read_csv(os.path.join(path_to_data,sfile))
-        edge_df = create_edge_tuples(pitching_df,batting_df,data)
-        edge_df.to_csv(os.path.join(preprocess_data_path,f"{season}_pitcher_obp_batter.csv"),index=False)
+        # assert season in pfile and season in bfile, "Season does not match across pitching, batting, and pitch_sequence data files."
+        # data = pd.read_csv(os.path.join(path_to_data,sfile))
+        # edge_df = create_edge_tuples(pitching_df,batting_df,data)
+        # edge_df.to_csv(os.path.join(preprocess_data_path,f"{season}_pitcher_obp_batter.csv"),index=False)
 
         print(f"------Finished processing for {season} season------")
 

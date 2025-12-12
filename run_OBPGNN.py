@@ -1,13 +1,14 @@
 from OBP_GNN import OBPGraphModel
+from embOBPGNN import OBPGraphModelWithEmbeddings
 import torch
 import torch.nn.functional as F
-from create_heterodataset import load_all_data
+from create_heterodataset import load_all_data, scale_graph_features
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import pybaseball as pb
 
-path_to_data = ".\\data\\gnn_data"
+path_to_data = ".\\data\\gnn_data_long"
 
 def main():
 
@@ -15,13 +16,17 @@ def main():
     pmap_inv = {v: k for k, v in pmapping.items()}
     bmap_inv = {v: k for k, v in bmapping.items()}
     # train_set, val_set, test_set = split_data(dataset)
-
+    train_graph, val_graph, test_graph, p_scaler, b_scaler = scale_graph_features(train_graph, val_graph, test_graph)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = OBPGraphModel(metadata=train_graph.metadata()).to(device)
+    # model = OBPGraphModel(metadata=train_graph.metadata()).to(device)
+    model = OBPGraphModelWithEmbeddings(num_pitchers=len(pmapping),
+                                        num_batters=len(bmapping),
+                                        in_channels_pitcher=76,
+                                        in_channels_batter=90).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
 
     
-    for epoch in range(1, 200):
+    for epoch in range(1, 50):
         train_loss = train_one_epoch(model, train_graph, optimizer, device)
         val_loss,val_y,val_pred = eval_epoch(model, val_graph, device)
         print(f"Epoch {epoch:03d} | Train {train_loss:.4f} | Val {val_loss:.4f}")
@@ -42,8 +47,6 @@ def main():
     plt.grid(True)
     plt.show()
     for key, grp in df.groupby(df.pitcher.astype(int)):
-
-        
 
 
         plt.figure()
