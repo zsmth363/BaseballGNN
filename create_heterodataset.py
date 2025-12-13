@@ -21,8 +21,8 @@ def load_all_data(path, train_seasons, val_season, test_season):
     train_graph = build_multi_season_graph(train_seasons, path, pmapping, bmapping)
 
     # Build validation & test graphs (single-season)
-    val_graph  = build_season_graph(val_season, path, pmapping, bmapping)[0]
-    test_graph = build_season_graph(test_season, path, pmapping, bmapping)[0]
+    val_graph, _, _  = build_season_graph(val_season, path, pmapping, bmapping)
+    test_graph, _, _  = build_season_graph(test_season, path, pmapping, bmapping)
 
     return train_graph, val_graph, test_graph, pmapping, bmapping
 
@@ -32,18 +32,20 @@ def build_multi_season_graph(seasons, path, pmapping, bmapping):
     num_batters  = len(bmapping)
 
     pitching_dim = 76
-    batting_dim = 90
+    batting_dim = 89
 
     # ------------------------------------
     # 1. Use *last* training season features,
     #    NOT averages across all seasons.
     # ------------------------------------
     last_season = seasons[-1]
-    last_graph, _, _ = build_season_graph(
+    last_graph, last_pmask, last_bmask  = build_season_graph(
         last_season, path, pmapping, bmapping
     )
     pitcher_x = last_graph["pitcher"].x
     batter_x  = last_graph["batter"].x
+    batter_y  = last_graph["batter"].y
+    batter_mask = last_graph["batter"].mask
 
     # ------------------------------------
     # 2. Concatenate edges from ALL training seasons
@@ -54,23 +56,23 @@ def build_multi_season_graph(seasons, path, pmapping, bmapping):
     for season in seasons:
         g, _, _ = build_season_graph(season, path, pmapping, bmapping)
         edge_list.append(g["pitcher", "obp", "batter"].edge_index)
-        attr_list.append(g["pitcher", "obp", "batter"].y)
 
     all_edge_index = torch.cat(edge_list, dim=1)
-    all_edge_attr  = torch.cat(attr_list, dim=0)
+    # all_edge_attr  = torch.cat(attr_list, dim=0)
 
     # ------------------------------------
     # 3. Build final train graph
     # ------------------------------------
     data = HeteroData()
     data["pitcher"].x = pitcher_x
+    data["pitcher"].mask = last_pmask
+
     data["batter"].x  = batter_x
+    data["batter"].y  = batter_y          # <-- SEASON OBP TARGET
+    data["batter"].mask = batter_mask     # <-- WHO APPEARED THIS SEASON
 
     data["pitcher", "obp", "batter"].edge_index = all_edge_index
-    data["pitcher", "obp", "batter"].y = all_edge_attr
-
-    # Reverse edges
-    data["batter", "rev_obp", "pitcher"].edge_index = all_edge_index.flip(0).clone()
+    data["batter", "rev_obp", "pitcher"].edge_index = all_edge_index.flip(0)
 
     return data
 
@@ -83,11 +85,14 @@ def build_season_graph(season, path, pmapping, bmapping):
     data = HeteroData()
 
     pitching_dim = 76
-    batting_dim = 90
+    batting_dim = 89
 
     # Build aligned, global-feature matrices (zero-filled for missing players)
-    data["pitcher"].x, pmask = load_node_features_aligned(pitching_files, path, pmapping, pitching_dim)
-    data["batter"].x, bmask  = load_node_features_aligned(batting_files,  path, bmapping, batting_dim)
+    data["pitcher"].x, pmask = load_pitcher_features(pitching_files, path, pmapping, pitching_dim)
+    data["batter"].x,data["batter"].y, bmask  = load_batter_features(batting_files,  path, bmapping, batting_dim)
+
+    data["pitcher"].mask = pmask
+    data["batter"].mask = bmask
 
     # Build edges
     edge_index, edge_attr = load_edges(obp_files, path, pmapping, bmapping)
@@ -114,6 +119,40 @@ def load_node_features_aligned(files, path, mapping, feature_dim):
                                  dtype=torch.float32)
             x[idx] = feats
             mask[idx] = 1.0  # Mark player as active this season
+
+    return x, mask
+
+def load_batter_features(files, path, mapping, feature_dim):
+    x = torch.zeros((len(mapping), feature_dim), dtype=torch.float32)
+    y = torch.zeros(len(mapping), dtype=torch.float32)     # target
+    mask = torch.zeros(len(mapping), dtype=torch.float32)  # 1 if player appeared
+
+    for f in files:
+        df = pd.read_csv(os.path.join(path,f))
+        for _, row in df.iterrows():
+            bid = row["ID"]
+            idx = mapping[bid]
+
+            feats = torch.tensor(row.drop(labels=["ID","OBP"]).values, dtype=torch.float32)
+            x[idx] = feats
+
+            y[idx] = row["AVG"]        # <-- SEASON OBP AS TARGET
+            mask[idx] = 1.0            # player appeared this season
+
+    return x, y, mask
+
+def load_pitcher_features(files, path, mapping, feature_dim):
+    x = torch.zeros((len(mapping), feature_dim), dtype=torch.float32)
+    mask = torch.zeros(len(mapping), dtype=torch.float32)
+
+    for f in files:
+        df = pd.read_csv(os.path.join(path,f))
+        for _, row in df.iterrows():
+            pid = row["ID"]
+            idx = mapping[pid]
+            feats = torch.tensor(row.drop(labels=["ID"]).values, dtype=torch.float32)
+            x[idx] = feats
+            mask[idx] = 1.0
 
     return x, mask
 
