@@ -5,20 +5,24 @@ import pybaseball as pb
 import tqdm
 import logging
 
-# Setup logger
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    filename='preprocessing.log',
-    filemode='w'
-)
+from baseball_gnn.config import PITCHING_FIELDS, BATTING_FIELDS
+from baseball_gnn.paths import DATA_DIR, GNN_DATA_DIR, LOG_DIR
+
 logger = logging.getLogger(__name__)
 
 def main():
-    path_to_data = ".\\data"
-    preprocess_data_path = ".\\data\\gnn_data_long"
-    if not os.path.exists(preprocess_data_path):
-        os.mkdir(preprocess_data_path)
+    # Setup logger (here rather than at import time so importing this module doesn't clobber the log)
+    os.makedirs(LOG_DIR, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(levelname)s - %(message)s',
+        filename=LOG_DIR / 'preprocessing.log',
+        filemode='w'
+    )
+
+    path_to_data = DATA_DIR
+    preprocess_data_path = GNN_DATA_DIR
+    os.makedirs(preprocess_data_path, exist_ok=True)
 
     pitching_files = [_ for _ in os.listdir(path_to_data) if "pitching" in _]
     batting_files = [_ for _ in os.listdir(path_to_data) if "batting" in _]
@@ -31,27 +35,13 @@ def main():
 
         pitching_data = pd.read_csv(os.path.join(path_to_data,pfile))
 
-        pitching_fields = ["IDfg", "Age", "W", "L", "WAR", "ERA", "G", "GS", "CG", "ShO", "SV", "BS",
-                           "IP", "TBF", "H", "R", "ER", "HR", "BB", "IBB", "HBP", "WP", "BK",
-                           "SO", "GB", "FB", "LD", "IFFB", "Balls", "Strikes", "Pitches", "RS",
-                           "IFH", "BU", "BUH","K/9", "BB/9", "K/BB", "H/9", "HR/9", "AVG", "WHIP",
-                           "BABIP", "LOB%","FIP", "GB/FB", "LD%", "GB%", "FB%", "IFFB%", "HR/FB",
-                           "IFH%", "BUH%","Clutch","O-Swing%", "Z-Swing%", "Swing%", "O-Contact%",
-                           "Z-Contact%","Contact%", "Zone%", "F-Strike%", "SwStr%","K%", "BB%", "SIERA",
-                           "RS/9", "E-F","K-BB%", "Pull%", "Cent%", "Oppo%", "Soft%", "Med%", "Hard%","kwERA", "TTO%"] # pitching fields
+        pitching_fields = list(PITCHING_FIELDS) # copy: GNN_data_preprocess mutates it
         
         pitching_df = GNN_data_preprocess(pitching_data,pitching_fields)
         # pitching_df.to_csv(os.path.join(preprocess_data_path,pfile),index=False)
 
         batting_data = pd.read_csv(os.path.join(path_to_data,bfile))
-        batting_fields = ["IDfg", "Age", "G", "AB", "PA", "H", "1B", "2B", "3B", "HR", "R", "RBI","BB", "IBB",
-                           "SO", "HBP", "SF", "SH", "GDP", "SB", "CS", "AVG","GB", "FB", "LD", "IFFB", "Pitches", 
-                           "Balls", "Strikes","IFH", "BU", "BUH","BB%", "K%", "BB/K", "OBP", "SLG", "OPS", "ISO", 
-                           "BABIP","GB/FB", "LD%", "GB%", "FB%", "IFFB%", "HR/FB", "IFH%", "BUH%","wOBA", "wRAA", 
-                           "wRC", "Bat", "Rep", "Pos", "RAR", "WAR","Spd", "wRC+", "WPA", "WPA/LI",
-                           "Clutch", "FB% (Pitch)", "FBv", "SL%", "SLv", "CT%", "CTv", "CB%", "CBv","CH%", "CHv",
-                           "SF%", "SFv", "O-Swing%", "Z-Swing%", "Swing%","O-Contact%", "Z-Contact%", "Contact%",
-                           "Zone%", "F-Strike%", "SwStr%","BsR","FA% (sc)","Pull%", "Cent%", "Oppo%","Soft%", "Med%", "Hard%","TTO%"] # batting fields
+        batting_fields = list(BATTING_FIELDS) # copy: GNN_data_preprocess mutates it
         batting_df = GNN_data_preprocess(batting_data,batting_fields)
         # batting_df.to_csv(os.path.join(preprocess_data_path,bfile),index=False)
 

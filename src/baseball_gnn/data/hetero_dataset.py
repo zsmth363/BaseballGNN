@@ -1,11 +1,11 @@
 import torch
-from torch_geometric.data import HeteroData, DataLoader
-from torch_geometric.transforms import RandomLinkSplit
-from torch_geometric.utils import to_undirected
+from torch_geometric.data import HeteroData
 import os
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
+
+from baseball_gnn.config import PITCHING_DIM, BATTING_DIM
 
 
 
@@ -30,9 +30,6 @@ def build_multi_season_graph(seasons, path, pmapping, bmapping):
 
     num_pitchers = len(pmapping)
     num_batters  = len(bmapping)
-
-    pitching_dim = 76
-    batting_dim = 89
 
     # ------------------------------------
     # 1. Use *last* training season features,
@@ -84,8 +81,8 @@ def build_season_graph(season, path, pmapping, bmapping):
 
     data = HeteroData()
 
-    pitching_dim = 76
-    batting_dim = 89
+    pitching_dim = PITCHING_DIM
+    batting_dim = BATTING_DIM
 
     # Build aligned, global-feature matrices (zero-filled for missing players)
     data["pitcher"].x, pmask = load_pitcher_features(pitching_files, path, pmapping, pitching_dim)

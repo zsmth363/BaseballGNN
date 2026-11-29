@@ -1,15 +1,14 @@
 import pybaseball as pb
-import pandas as pd
-import numpy as np
 import os
 
+from baseball_gnn.paths import DATA_DIR, ID_MAP_DIR
+
 pb.cache.enable()
-write_path = r"C:\Users\Zach\OneDrive - Clemson University\baseball_project"
-# write_path = r"C:\Users\Zach\OneDrive - Clemson University\baseball_project\data"
-id_path = os.path.join(write_path,"id_maps")
-if not os.path.exists(id_path):
-    os.mkdir(id_path)
+write_path = DATA_DIR
+
 def main():
+    os.makedirs(write_path, exist_ok=True)
+    os.makedirs(ID_MAP_DIR, exist_ok=True)
     # season_start_end_dt = [
     #     "2020",
     #     "2021",

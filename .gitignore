@@ -1,2 +1,7 @@
 data
 id_maps
+logs/
+*.log
+__pycache__/
+*.egg-info/
+.venv/
