@@ -1,0 +1,95 @@
+# 05 — Models (`src/baseball_gnn/models/`)
+
+## Index
+- 05.1 Package exports and shared structure
+- 05.2 `SeasonOBPModel` (`season_obp.py`) — in use
+- 05.3 `OBPGraphModel` (`obp_edge.py`)
+- 05.4 `OBPGraphModelWithEmbeddings` (`obp_edge_emb.py`)
+- 05.5 Choosing or adding a model
+
+---
+
+## 05.1 Package exports and shared structure
+
+```python
+from baseball_gnn.models import SeasonOBPModel, OBPGraphModel, OBPGraphModelWithEmbeddings
+```
+
+All three are `torch.nn.Module`s with two `torch_geometric.nn.HeteroConv` layers. Each layer has a
+`SAGEConv` for `("pitcher","obp","batter")` and another for `("batter","rev_obp","pitcher")`,
+with ReLU after each layer. `forward(data)` takes a `HeteroData` [04.1] and returns
+`x_dict = {"pitcher": Tensor[Np, hidden], "batter": Tensor[Nb, hidden]}`. They differ in input
+handling and in the prediction head.
+
+| Model | Predicts | Head method | Works with `training.py` |
+|---|---|---|---|
+| `SeasonOBPModel` | batter (node) OBP | `predict_batter_OBP(x_dict)` | yes |
+| `OBPGraphModel` | matchup (edge) OBP | `predict_obp(x_dict, data)` | no |
+| `OBPGraphModelWithEmbeddings` | matchup (edge) OBP | `predict_obp(x_dict, data)` | no |
+
+## 05.2 `SeasonOBPModel`
+
+```python
+SeasonOBPModel(num_pitchers, num_batters, pitcher_in, batter_in, embed_dim=16, hidden=64)
+```
+
+| Arg | Type | Meaning |
+|---|---|---|
+| `num_pitchers` | int | `len(pmapping)` |
+| `num_batters` | int | `len(bmapping)` |
+| `pitcher_in` | int | `PITCHING_DIM` (76) |
+| `batter_in` | int | `BATTING_DIM` (89) |
+| `embed_dim` | int | size of the learned per-player embedding |
+| `hidden` | int | GNN hidden width |
+
+**Layers**
+- `pitcher_emb: Embedding(num_pitchers, embed_dim)`, `batter_emb: Embedding(num_batters, embed_dim)`
+- `conv1`: `SAGEConv((pitcher_in+embed_dim, batter_in+embed_dim) → hidden)` and its reverse, `aggr="mean"`
+- `conv2`: `SAGEConv((hidden, hidden) → hidden)` both directions, `aggr="mean"`
+- `batter_mlp`: `Linear(hidden, hidden) → ReLU → Linear(hidden, 1)`
+
+**`forward(data)`**: concatenates each node's stats with its embedding (looked up by node index
+`0..N-1`, so node indices must be the global mapping), runs both conv layers, and returns `x_dict`.
+
+**`predict_batter_OBP(x_dict)`**: returns `Tensor[num_batters]`, a prediction for **every** batter
+node. Callers apply `batter.mask`.
+
+Notes: embeddings are tied to node indices, so the model only works with graphs built from the
+same `pmapping`/`bmapping`. Batters with no edges get only the self (root) term from SAGEConv.
+
+## 05.3 `OBPGraphModel`
+
+```python
+OBPGraphModel(metadata, hidden=64)
+```
+- `metadata`: accepted but **unused**
+- `conv1` uses lazy `SAGEConv((-1, -1), hidden)`, so input sizes are inferred on the first forward
+- `conv2` is `SAGEConv(hidden, hidden)`
+- neither layer sets `aggr`, so both use `HeteroConv`'s default `aggr="sum"` (the other two models use `"mean"`)
+- `edge_mlp`: `Linear(2*hidden, hidden) → ReLU → Linear(hidden, 1)`
+
+**`forward(data)`** runs on `data.x_dict` directly (no embeddings).
+
+**`predict_obp(x_dict, data)`** returns `(pred [E], src [E], dst [E])`. It uses
+`data["pitcher","obp","batter"].edge_index`, concatenates pitcher and batter states per edge, then
+applies the MLP. Train it against `data["pitcher","obp","batter"].y`.
+
+## 05.4 `OBPGraphModelWithEmbeddings`
+
+```python
+OBPGraphModelWithEmbeddings(num_pitchers, num_batters, in_channels_pitcher, in_channels_batter,
+                            embed_dim=16, hidden=64)
+```
+Same embeddings-plus-stats input as 05.2 (via `_augment_x_dict(data)`), the same two conv layers
+(`aggr="mean"`), and an edge MLP like 05.3. It adds learned biases: `global_bias` (scalar),
+`pitcher_bias: Embedding(num_pitchers, 1)`, and `batter_bias: Embedding(num_batters, 1)`.
+
+**`predict_obp(x_dict, data)`** returns `(global_bias + mlp + pitcher_bias[src] + batter_bias[dst], src, dst)`.
+
+## 05.5 Choosing or adding a model
+
+- To use an edge-level model you need an edge-level training loop that uses `predict_obp` and
+  edge `y`. `training.py` [06] only supports node-level OBP.
+- New models go in `src/baseball_gnn/models/` and are re-exported from `models/__init__.py`.
+- Keep the `forward(data) -> x_dict` and `predict_*` split so `analysis.py` [07] can reuse
+  `x_dict["batter"]` as embeddings.

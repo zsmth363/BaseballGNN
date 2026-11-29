@@ -1,0 +1,64 @@
+# 08 — Visualization (`src/baseball_gnn/visualization.py`)
+
+## Index
+- 08.1 Palette, style, and conventions
+- 08.2 `plot_loss_curves(train_losses, val_losses, baseline_mse=None, path=None)`
+- 08.3 `plot_pred_vs_true(y_true, y_pred, baseline_mse=None, title=..., path=None)`
+- 08.4 `plot_pca(points_2d, values, title, xlabel="PC1", ylabel="PC2", colorbar_label="Next-season OBP", path=None)`
+- 08.5 `plot_feature_importance(importances, feature_names, top_n=20, path=None)`
+
+---
+
+## 08.1 Palette, style, and conventions
+
+**Conventions for every plot function:**
+- Returns a `matplotlib.figure.Figure`.
+- If `path` is given, creates parent directories and saves (150 dpi, tight bbox). `_finish(fig, path)` does this.
+- Never calls `plt.show()`. The caller decides (the training script has a `--show` flag).
+- Styling is applied with `plt.rc_context(STYLE)`, so global matplotlib settings are untouched.
+
+**Constants** (light mode, from a colorblind-validated reference palette):
+
+| Name | Hex | Use |
+|---|---|---|
+| `SERIES_1` | `#257de0` (blue) | train line, single-series marks |
+| `SERIES_2` | `#f47230` (orange) | validation line |
+| `INK_PRIMARY` | `#191919` | titles, direct labels |
+| `INK_SECONDARY` | `#666666` | axis labels, ticks, reference lines |
+| `GRID` | `#e7e7e7` | gridlines |
+| `AXIS` | `#c2c2c2` | spines, zero line |
+| `SURFACE` | `#ffffff` | background, marker edge ring |
+| `SEQUENTIAL` | colormap, light blue `#cce3fd` → dark blue `#0e3d7e` | continuous values (OBP) |
+
+`STYLE` is the rc dict: left-aligned semibold titles, no top/right spines, light grid below data,
+frameless legends, and Segoe UI (falling back to DejaVu Sans).
+
+Rules: use blue then orange in that fixed order for series, never a rainbow colormap, and give
+every multi-series chart a legend plus direct labels.
+
+## 08.2 `plot_loss_curves(train_losses, val_losses, baseline_mse=None, path=None)`
+
+| Arg | Type | Meaning |
+|---|---|---|
+| `train_losses`, `val_losses` | sequence of float, same length | one value per epoch |
+| `baseline_mse` | float or None | drawn as a dashed horizontal reference |
+
+Log-scale y axis. Each line's end is labeled `"<name> <final loss>"`, and the x-limit is padded
+15% to make room for those labels.
+
+## 08.3 `plot_pred_vs_true(y_true, y_pred, baseline_mse=None, title="Predicted vs true batter OBP", path=None)`
+
+Scatter with a dashed y = x line. Axes are square and fit the data range plus 5% padding. A
+corner annotation shows `n`, the model MSE, and the baseline MSE if given.
+
+## 08.4 `plot_pca(points_2d, values, title, xlabel="PC1", ylabel="PC2", colorbar_label="Next-season OBP", path=None)`
+
+| Arg | Type | Meaning |
+|---|---|---|
+| `points_2d` | `np.ndarray[n, 2]` | e.g. PCA output |
+| `values` | array `[n]` | color value per point, on the `SEQUENTIAL` colormap with a colorbar |
+
+## 08.5 `plot_feature_importance(importances, feature_names, top_n=20, path=None)`
+
+Horizontal bars of the `top_n` largest importances, with the largest at the top and a zero line.
+`feature_names[i]` labels `importances[i]`. Use `get_batter_feature_names` [07.4].
