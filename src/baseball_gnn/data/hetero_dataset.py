@@ -77,7 +77,9 @@ def build_season_graph(season, path, pmapping, bmapping):
 
     pitching_files = [f for f in os.listdir(path) if season in f and "pitching" in f]
     batting_files  = [f for f in os.listdir(path) if season in f and "batting"  in f]
-    obp_files      = [f for f in os.listdir(path) if str(int(season)+1) in f and "obp"      in f] # Need to use the obp of the next season as targets
+    next_season = str(int(season)+1)
+    next_batting_files = [f for f in os.listdir(path) if next_season in f and "batting" in f] # next-season OBP is the batter target
+    obp_files      = [f for f in os.listdir(path) if next_season in f and "obp"      in f] # Need to use the obp of the next season as targets
 
     data = HeteroData()
 
@@ -86,7 +88,7 @@ def build_season_graph(season, path, pmapping, bmapping):
 
     # Build aligned, global-feature matrices (zero-filled for missing players)
     data["pitcher"].x, pmask = load_pitcher_features(pitching_files, path, pmapping, pitching_dim)
-    data["batter"].x,data["batter"].y, bmask  = load_batter_features(batting_files,  path, bmapping, batting_dim)
+    data["batter"].x,data["batter"].y, bmask  = load_batter_features(batting_files, next_batting_files, path, bmapping, batting_dim)
 
     data["pitcher"].mask = pmask
     data["batter"].mask = bmask
@@ -119,10 +121,16 @@ def load_node_features_aligned(files, path, mapping, feature_dim):
 
     return x, mask
 
-def load_batter_features(files, path, mapping, feature_dim):
+def load_batter_features(files, target_files, path, mapping, feature_dim):
+    """
+    Features come from this season's batting files (`files`); the target is
+    each batter's OBP from next season's batting files (`target_files`).
+    mask is 1 only for batters who appear in both seasons.
+    """
     x = torch.zeros((len(mapping), feature_dim), dtype=torch.float32)
-    y = torch.zeros(len(mapping), dtype=torch.float32)     # target
-    mask = torch.zeros(len(mapping), dtype=torch.float32)  # 1 if player appeared
+    y = torch.zeros(len(mapping), dtype=torch.float32)        # target: next-season OBP
+    appeared = torch.zeros(len(mapping), dtype=torch.float32) # 1 if player appeared this season
+    has_target = torch.zeros(len(mapping), dtype=torch.float32)
 
     for f in files:
         df = pd.read_csv(os.path.join(path,f))
@@ -132,10 +140,17 @@ def load_batter_features(files, path, mapping, feature_dim):
 
             feats = torch.tensor(row.drop(labels=["ID","OBP"]).values, dtype=torch.float32)
             x[idx] = feats
+            appeared[idx] = 1.0
 
-            y[idx] = row["AVG"]        # <-- SEASON OBP AS TARGET
-            mask[idx] = 1.0            # player appeared this season
+    for f in target_files:
+        df = pd.read_csv(os.path.join(path,f))
+        for bid, obp in zip(df["ID"], df["OBP"]):
+            idx = mapping.get(bid)
+            if idx is not None:
+                y[idx] = obp
+                has_target[idx] = 1.0
 
+    mask = appeared * has_target
     return x, y, mask
 
 def load_pitcher_features(files, path, mapping, feature_dim):
