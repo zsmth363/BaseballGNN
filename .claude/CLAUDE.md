@@ -25,7 +25,7 @@ Search a doc for its section number to jump straight there.
 | [06-training.md](docs/06-training.md) | `training.py` (seed, train/eval loops) |
 | [07-analysis.md](docs/07-analysis.md) | `analysis.py` (embeddings, PCA, permutation importance) |
 | [08-visualization.md](docs/08-visualization.md) | `visualization.py` (figure functions, palette) |
-| [09-scripts.md](docs/09-scripts.md) | `scripts/` entry points and the end-to-end pipeline |
+| [09-cli-and-pipeline.md](docs/09-cli-and-pipeline.md) | `cli.py`, `run_config.py`, `pipeline.py`, `configs/`, run outputs |
 | [10-archive-and-status.md](docs/10-archive-and-status.md) | `archive/`, known caveats, current results, open work |
 
 ## Repository layout
@@ -42,22 +42,25 @@ src/baseball_gnn/
   training.py         set_seed, train_one_epoch, eval_epoch, get_batter_predictions
   analysis.py         embedding PCA, permutation importance, feature names
   visualization.py    loss curves, pred-vs-true, PCA scatter, importance bars
-scripts/              thin entry points: fetch_data.py, preprocess.py, train_season_obp.py
+  run_config.py       RunConfig dataclasses, TOML load/save
+  pipeline.py         train / test steps used by the CLI
+  cli.py, __main__.py `baseball-gnn` command (fetch, preprocess, train, test, pipeline)
+configs/              run configuration TOML files (default.toml)
 archive/              early prototypes, not imported by anything
 docs/                 project write-up (milestone PDF)
 data/, id_maps/       local data (gitignored, not in the repo)
-figures/, logs/       generated output (gitignored)
+runs/, logs/          generated output (gitignored); figures/ is a leftover from the old script
 ```
 
 ## Section summaries
 
 ### Configuration and paths → [01]
-`paths.py` defines `ROOT`, `DATA_DIR`, `GNN_DATA_DIR`, `ID_MAP_DIR`, `LOG_DIR`, `FIGURES_DIR`,
-all derived from `Path(__file__)`, so scripts work from any working directory **[01.1]**.
+`paths.py` defines `ROOT`, `DATA_DIR`, `GNN_DATA_DIR`, `ID_MAP_DIR`, `LOG_DIR`, `CONFIG_DIR`,
+`RUNS_DIR`, all derived from `Path(__file__)`, so code works from any working directory **[01.1]**.
 `config.py` holds `PITCHING_FIELDS` (77) and `BATTING_FIELDS` (91) as tuples, the model input
-sizes `PITCHING_DIM = 76` and `BATTING_DIM = 89` computed from them, and the default split
-`TRAIN_SEASONS` 2015–2021 / `VAL_SEASON` 2022 / `TEST_SEASON` 2023 **[01.2]**. Never hardcode a path
-or a feature size; import these.
+sizes `PITCHING_DIM = 76` and `BATTING_DIM = 89` computed from them **[01.2]**. Never hardcode a path
+or a feature size; import these. Settings you might vary between experiments (seasons, epochs,
+lr, model sizes, seed) live in the run config instead **[09.3]**.
 
 ### Data fetching → [02]
 `data/fetch.py` downloads FanGraphs season stats via `pybaseball.pitching_stats` /
@@ -107,10 +110,13 @@ column order **[07.4]**.
 `plot_loss_curves`, `plot_pred_vs_true`, `plot_pca`, `plot_feature_importance` **[08.2–08.5]**.
 Shared light-mode palette and rc style **[08.1]**.
 
-### Scripts and pipeline → [09]
-Pipeline: `scripts/fetch_data.py` → `scripts/preprocess.py` → `scripts/train_season_obp.py`
-**[09.1]**. The training script takes `--seed` (default 42), `--out-dir` (default `figures/`), and
-`--show`; it trains for 149 epochs with Adam (lr 1e-4) and writes five PNGs **[09.4]**.
+### CLI, run configuration, and pipeline → [09]
+One command, `baseball-gnn` (or `python -m baseball_gnn`), with subcommands `fetch`, `preprocess`,
+`train`, `test`, `pipeline` **[09.1–09.2]**. Settings come from `configs/default.toml`, and any
+value can be overridden with a flag (`--epochs`, `--lr`, `--seed`, ...) **[09.3]**. `train` writes
+a run to `runs/<name>/` (checkpoint, saved config, loss history and curve) **[09.4]**. `test` loads
+a run (latest by default) and writes `metrics.json` plus the evaluation figures **[09.5]**. Run
+layout is in **[09.7]**.
 
 ### Archive, caveats, status → [10]
 `archive/` holds the first prototypes (homogeneous GAT hit predictor, etc.) **[10.1]**. Known
@@ -121,19 +127,22 @@ does not yet beat the predict-the-mean baseline **[10.3]**.
 
 ```
 .venv\Scripts\activate
-python scripts/train_season_obp.py                 # train + save figures to figures/
-python scripts/train_season_obp.py --seed 7 --show
-python scripts/fetch_data.py                       # re-download season stats (slow)
+baseball-gnn pipeline                     # train + test with configs/default.toml
+baseball-gnn train --name exp1 --epochs 300 --lr 5e-4
+baseball-gnn test --run runs/exp1 --show  # omit --run to test the latest run
+baseball-gnn train --config runs/exp1/config.toml --name exp1-repeat
+baseball-gnn fetch                        # re-download season stats (slow)
 ```
 
-There is no test suite. To check a change, run the training script and compare its final
-`Train` / `Val` losses and figures against a previous run with the same seed.
+There is no test suite. To check a change, run `baseball-gnn pipeline` and compare
+`runs/<name>/metrics.json` against a previous run with the same config and seed.
 
 ## Conventions
 
-- Import through the package (`from baseball_gnn.models import SeasonOBPModel`); scripts in
-  `scripts/` should only parse arguments and call package code.
-- Paths come from `baseball_gnn.paths`; feature fields, dims, and seasons from `baseball_gnn.config`.
+- Import through the package (`from baseball_gnn.models import SeasonOBPModel`). `cli.py` only
+  parses arguments; the logic lives in `pipeline.py` and the modules below it.
+- Paths come from `baseball_gnn.paths`; feature fields and dims from `baseball_gnn.config`;
+  experiment settings from the run config (`configs/*.toml` → `RunConfig`).
 - Season identifiers are **strings** (`"2022"`); files are matched by substring on the filename.
 - Pass `list(PITCHING_FIELDS)` / `list(BATTING_FIELDS)` copies; `GNN_data_preprocess` mutates its
   `fields` argument.

@@ -29,7 +29,7 @@ Nothing else runs at import time. Directories are created inside `main()`.
 These are full FanGraphs tables with every column; the subset used as features is chosen later
 from `config.PITCHING_FIELDS` / `BATTING_FIELDS` [01.2]. FanGraphs IDs are in column `IDfg`.
 
-Entry point: `python scripts/fetch_data.py`. This hits the network and is slow.
+Entry point: `baseball-gnn fetch` [09.2]. This hits the network and is slow.
 
 ## 02.3 Disabled Statcast download
 

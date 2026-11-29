@@ -39,7 +39,7 @@ Main entry point.
 | Arg | Type | Meaning |
 |---|---|---|
 | `path` | `str` or `Path` | directory of preprocessed CSVs, normally `GNN_DATA_DIR` |
-| `train_seasons` | `list[str]` | e.g. `config.TRAIN_SEASONS` |
+| `train_seasons` | `list[str]` | e.g. `cfg.data.train_seasons` [09.3] |
 | `val_season` | `str` | e.g. `"2022"` |
 | `test_season` | `str` | e.g. `"2023"` |
 

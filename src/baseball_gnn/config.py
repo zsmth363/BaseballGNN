@@ -24,8 +24,3 @@ BATTING_FIELDS = ("IDfg", "Age", "G", "AB", "PA", "H", "1B", "2B", "3B", "HR", "
 # Model input sizes. Pitchers drop "ID"; batters drop "ID" and "OBP".
 PITCHING_DIM = len(PITCHING_FIELDS) - 1  # 76
 BATTING_DIM = len(BATTING_FIELDS) - 2    # 89
-
-# Default season split for training
-TRAIN_SEASONS = ["2015", "2016", "2017", "2018", "2019", "2020", "2021"]
-VAL_SEASON = "2022"
-TEST_SEASON = "2023"

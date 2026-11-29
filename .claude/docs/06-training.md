@@ -46,5 +46,5 @@ masked batters. Note the order: predictions first.
 ## 06.5 Assumptions
 
 - Full-batch training: there are no mini-batches or neighbor sampling, and the whole graph fits in memory.
-- No early stopping or checkpointing. The script trains a fixed number of epochs [09.4].
+- No early stopping. `pipeline.train` runs a fixed number of epochs and checkpoints only the final weights [09.4].
 - The loss is plain MSE on OBP in its natural scale (around 0.25–0.45).
