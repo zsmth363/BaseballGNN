@@ -8,6 +8,7 @@
 - 10.5 Batter feature experiment (current OBP, per-PA rates)
 - 10.6 Model setup experiment (regularization, early stopping, all-season labels)
 - 10.7 Evaluation harness: 5 seeds, ridge reference, bootstrap intervals
+- 10.8 Switch to MLB data sources and the PA/IP ≥ 50 pool (current data)
 
 ---
 
@@ -40,9 +41,10 @@ The project write-up is `docs/GNNs_in_Baseball_Pitch_Sequencing___Milestone.pdf`
 - ~~Scaler fit includes zero-filled rows~~ Fixed: scalers fit on present players only [04.8].
   Side effect: with a single fitting season, near-constant features (e.g. `Rep/PA`) explode on other
   seasons (|z| 32). `data.clip_z` (5 by default) guards against this.
-- **Player pool is qualified-only in the current data.** The code builds the pool from PA ≥ 50 / IP ≥ 50 [03.7], but the raw
-  FanGraphs tables in `data/` are qualified-only (≈502 PA / 162 IP) and FanGraphs currently returns 403 to `fetch` [02.5].
-  All results in this doc (10.3–10.7) are on the qualified pool (~130–145 batters per season) and will change once the data is re-fetched.
+- **Results 10.3–10.7 are on the old data**: FanGraphs features with a qualified-only pool (about 130–145 batters per
+  season) [02.5]. The current data uses MLB sources with PA/IP ≥ 50 [02.6, 10.8]. Numbers from the two are not comparable.
+- **Fixed thresholds in 2020.** With IP ≥ 50 in a 60-game season, only 81 pitchers make the 2020 pool (vs. about 340
+  in other seasons), and the 2020 graph has 6k edges vs. 50–65k. Scaling the minimums by season length would fix this.
 - **File matching by substring** (`season in filename`). It's fine for 4-digit years, but fragile if
   filenames gain other numbers.
 - **History:** before the bug-fix commits, the target was same-season AVG (computable exactly from
@@ -80,8 +82,9 @@ highly, which suggests noise rather than real signal.
 - Use season *s* edges (or none) to remove target-season information.
 - ~~Regularization, early stopping, scaler fit on present rows~~ Done [10.6].
 - Edge-level training loop for the matchup models [05.3–05.4].
-- ~~Re-enable the preprocessing writes~~ Done, with the PA/IP player pool [03.1, 03.7]. Still open: re-fetch FanGraphs
-  tables with the PA/IP minimums (blocked by the 403 [02.5]), then rerun the 5-seed evaluation [10.7] on the larger pool.
+- ~~Re-enable the preprocessing writes; PA/IP ≥ 50 pool; new data sources~~ Done [03.7, 02.6, 10.8].
+- **Re-tune on the new data** [10.8]: the old defaults (lr 1e-3) underfit. Start from lr 1e-2, compare MLP vs GNN depths
+  over 5 seeds, then rerun `feature-pca` [11] on the new features.
 
 ## 10.5 Batter feature experiment (current OBP, per-PA rates)
 
@@ -170,3 +173,27 @@ Pooled paired bootstrap over 84 test batters × 5 seeds (GNN MSE − reference M
 - **The test set is small.** With 84 batters, the interval half-width is ≈ 0.00012 (≈ 17% of MSE).
   To be significantly better, a model needs a test MSE near 0.00056. Evaluating over several test
   seasons would narrow this.
+
+## 10.8 Switch to MLB data sources and the PA/IP ≥ 50 pool (current data)
+
+On 2026-11-29 (branch `mlb-data-sources`), `fetch` was rebuilt on the MLB Stats API, Baseball Savant, and bWAR [02.6].
+FanGraphs is blocked [02.5]. The pool is now PA ≥ 50 / IP ≥ 50 [03.7]: about 540 batters and 340 pitchers per season,
+with 2,800 / 423 / 420 labeled train / val / test batters (previously 585 / ~83 / 84). The features changed too
+(78 batter / 97 pitcher columns), so earlier results are not comparable.
+
+First single-seed checks (seed 42, default split, test season 2023 → target 2024, 420 test batters; runs `runs/mlbsrc-*`):
+
+| Run | Test MSE | Mean baseline | linear | ridge | 95% CI vs linear | 95% CI vs ridge |
+|---|---|---|---|---|---|---|
+| default config (2 layers, h16, lr 1e-3) | 0.00254 | 0.00173 | 0.00149 | **0.00125** | [+0.00075, +0.00137] | [+0.00101, +0.00158] |
+| `--lr 1e-2` | 0.00169 | | | | [+0.00000, +0.00041] | [+0.00026, +0.00063] |
+| `--num-layers 0 --lr 1e-2` (MLP) | **0.00131** | | | | **[−0.00030, −0.00004]** | [−0.00002, +0.00015] |
+
+- MSEs are about 2× the old ones because low-PA batters have noisier next-season OBP. Note how strong ridge is (0.72× the mean baseline).
+- The default config **underfits**: at the best epoch (73), training loss 0.0056 is still above validation loss 0.0029.
+  Early stopping ends the run while the model is still converging from its starting point.
+- With lr 1e-2, the **MLP significantly beats the linear reference** and ties ridge on one seed. The 2-layer GNN still
+  trails ridge. The graph hasn't shown value yet, and re-tuning with multiple seeds is the next step [10.4].
+- The intervals are about 2.5× narrower relative to MSE than with 84 test batters.
+- Feature check (`feature-pca`, train seasons 2015–2021, smoke test only; not saved to `analysis/`): the top correlations with next-season OBP are
+  `xOBP` (r 0.548), `xwOBA` (0.528), `wOBA` (0.51), `OPS+` (0.50), and current `OBP` (0.533). xOBP is the first input that beats current OBP.

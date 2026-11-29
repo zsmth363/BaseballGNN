@@ -6,14 +6,10 @@ import re
 import pandas as pd
 import pybaseball as pb
 
-from baseball_gnn.config import BATTING_FIELDS, MIN_IP, MIN_PA, PITCHING_FIELDS
+from baseball_gnn.config import BATTING_FIELDS, MIN_IP, MIN_PA, PITCH_USAGE_FIELDS, PITCHING_FIELDS
 from baseball_gnn.paths import DATA_DIR, GNN_DATA_DIR, LOG_DIR
 
 logger = logging.getLogger(__name__)
-
-# Pitch-usage shares (fraction of pitches the batter saw of each type). Missing means the batter
-# saw none of that pitch, so it is filled with 0; every other missing feature gets the season median.
-PITCH_USAGE_FIELDS = ("FB% (Pitch)", "SL%", "CT%", "CB%", "CH%", "SF%", "FA% (sc)")
 
 POOL_FILE = "pool.json"
 
@@ -103,27 +99,30 @@ def fetch_id_map(df,id_col,id_type):
 
 def GNN_data_preprocess(data,fields):
     """
-    Select feature fields and replace the FanGraphs ID with the MLBAM "ID".
+    Select feature fields, with the MLBAM "ID" first, and fill missing values.
 
-    Players with no MLBAM ID in the Chadwick register are dropped (they can't be matched to
-    Statcast edges or to next season's rows). Missing feature values, which appear for
-    low-playing-time players, are filled by fill_missing_features.
+    The current raw tables (data/sources.py) already carry the MLBAM "ID", so fields[0] == "ID".
+    Legacy FanGraphs tables have "IDfg" instead: with fields[0] == "IDfg" it is mapped to MLBAM
+    through the Chadwick register and fields[0] is set to "ID" in place.
+    Players with no MLBAM ID are dropped (they can't be matched to Statcast edges or to next
+    season's rows). Missing feature values are filled by fill_missing_features.
 
     :param data: DataFrame with season-level statistics per pitcher or batter
     fields: List
         List of fields that will be used as node-level features for GNN. ["ERA","K"]  or for batter ["BA","OPS"]
-        fields[0] must be "IDfg"; it is set to "ID" in place.
     """
     df = data[fields].copy()
-    id_df = fetch_id_map(df,"IDfg","fangraphs").drop_duplicates("key_fangraphs")
-    df['ID'] = df['IDfg'].map(id_df.set_index('key_fangraphs')['key_mlbam']) # Fetch mlb_am id values
-    fields[0] = "ID" # Replace IDfg with ID.
-    df = df[fields].copy() # Filter df to use ID and selected fields
+    id_col = fields[0]
+    if id_col == "IDfg":
+        id_df = fetch_id_map(df,"IDfg","fangraphs").drop_duplicates("key_fangraphs")
+        df['ID'] = df['IDfg'].map(id_df.set_index('key_fangraphs')['key_mlbam']) # Fetch mlb_am id values
+        fields[0] = "ID" # Replace IDfg with ID.
+        df = df[fields].copy() # Filter df to use ID and selected fields
 
     unmapped = df["ID"].isna() | (df["ID"] < 0)
     if unmapped.any():
-        logger.info(f"Dropping {int(unmapped.sum())} players with no MLBAM ID: IDfg "
-                    f"{data.loc[unmapped[unmapped].index, 'IDfg'].tolist()}")
+        logger.info(f"Dropping {int(unmapped.sum())} players with no MLBAM ID: {id_col} "
+                    f"{data.loc[unmapped[unmapped].index, id_col].tolist()}")
         df = df[~unmapped]
     df["ID"] = df["ID"].astype("int64")
     return fill_missing_features(df).reset_index(drop=True)

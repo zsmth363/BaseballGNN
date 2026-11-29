@@ -15,7 +15,7 @@
 ## 09.1 End-to-end flow
 
 ```
-baseball-gnn fetch        pybaseball         -> data/{season}_{pitching,batting}_data.csv   [02]
+baseball-gnn fetch        Stats API+Savant+bWAR -> data/{season}_{pitching,batting}_data.csv [02]
 (earlier, manual)         Statcast           -> data/{season}_pitch_data.csv                [02.4]
 baseball-gnn preprocess   pool + IDs + edges -> data/gnn_data_long/*.csv, pool.json        [03.1]
 baseball-gnn train        graphs + training  -> runs/<name>/checkpoint.pt, history, loss curve
@@ -32,7 +32,7 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 
 | Command | Arguments | Does |
 |---|---|---|
-| `fetch` | `--min-pa`, `--min-ip` | `data.fetch.main(...)` [02.2]: PA/IP ≥ pool minimums (default `config.MIN_PA/MIN_IP` = 50) |
+| `fetch` | `--min-pa`, `--min-ip` | `data.fetch.main(...)` [02.2]: MLB Stats API, Baseball Savant, and bWAR tables for PA/IP ≥ pool minimums (default `config.MIN_PA/MIN_IP` = 50), about 25 s |
 | `preprocess` | `--min-pa`, `--min-ip` | `data.preprocessing.main(...)` [03.1]: filters to the pool [03.7], writes node/edge files |
 | `train` | config options (below) | `pipeline.train` [09.4] |
 | `test` | `--run DIR` (default: latest run with a checkpoint), `--show` | `pipeline.test` [09.5] |
@@ -134,6 +134,10 @@ between experiments belongs in the run config.
 Load it with `torch.load(..., weights_only=False)`.
 
 ## 09.5 `pipeline.test(run_dir=None, show=False)`
+
+`test` rebuilds graphs from the **current** `data/gnn_data_long/`. Runs trained before 2026-11-29 (old FanGraphs
+features: 76 pitcher / 89 batter columns) can't be re-tested on the current data because the feature widths differ.
+Their `metrics.json` files are still valid, and `compare` still reads them.
 
 1. Uses `run_dir`, or `latest_run_dir()` if none is given. Loads the checkpoint and rebuilds `RunConfig` from it.
    **Raises `RuntimeError`** if the checkpoint `format` isn't `CHECKPOINT_FORMAT`. Format 1 (no

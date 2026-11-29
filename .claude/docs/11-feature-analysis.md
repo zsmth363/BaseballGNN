@@ -8,7 +8,7 @@
 - 11.5 `feature_target_correlation(X, y, scores)`
 - 11.6 `analyze(seasons, out_dir, top_n=20, n_pcs_plot=20, top_pcs=3, min_variance=1e-4, path=GNN_DATA_DIR)`
 - 11.7 CLI and outputs
-- 11.8 Findings (train seasons 2015–2021)
+- 11.8 Findings (train seasons 2015–2021, **old FanGraphs features**; rerun on current data [10.8])
 
 ---
 

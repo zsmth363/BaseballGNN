@@ -21,9 +21,9 @@ Every graph is a `torch_geometric.data.HeteroData`:
 
 | Key | Shape / dtype | Meaning |
 |---|---|---|
-| `["pitcher"].x` | `[num_pitchers, 76]` float32 | pitcher season stats; zero rows for pitchers absent that season |
+| `["pitcher"].x` | `[num_pitchers, 97]` float32 | pitcher season stats; zero rows for pitchers absent that season |
 | `["pitcher"].mask` | `[num_pitchers]` float32 0/1 | 1 if the pitcher has stats that season |
-| `["batter"].x` | `[num_batters, 89 or 90]` float32 | batter season stats from `batter_feature_frame` [04.11]; default has no `ID`, no `OBP` |
+| `["batter"].x` | `[num_batters, 78 or 79]` float32 | batter season stats from `batter_feature_frame` [04.11]; default has no `ID`, no `OBP` |
 | `["batter"].y` | `[num_batters]` float32 | **next-season OBP** (0 where unknown) |
 | `["batter"].mask` | `[num_batters]` float32 0/1 | 1 if the batter has features this season **and** a target next season |
 | `["pitcher","obp","batter"].edge_index` | `[2, E]` long | matchup edges (row 0 = pitcher index, row 1 = batter index) |
@@ -94,7 +94,7 @@ batter masks (same tensors as `data[...].mask`).
 | `features` | feature options [04.11]; the feature width is taken from the resulting table |
 
 **Returns:** `(x, y, mask)`
-- `x [N, F]`: each row is `batter_feature_frame(csv, features)` [04.11] (default F = 89: CSV row minus `ID` and `OBP`)
+- `x [N, F]`: each row is `batter_feature_frame(csv, features)` [04.11] (default F = 78: CSV row minus `ID` and `OBP`)
 - `y [N]`: next-season `OBP` (0 if absent)
 - `mask [N]`: `appeared_this_season * has_next_season_target`
 
@@ -103,7 +103,7 @@ mapping are skipped.
 
 ## 04.6 `load_pitcher_features(files, path, mapping, feature_dim)`
 
-Same pattern for pitchers: **returns** `(x [N, 76], mask [N])`, where each row is the CSV row minus
+Same pattern for pitchers: **returns** `(x [N, 97], mask [N])`, where each row is the CSV row minus
 `ID`. No target.
 
 ## 04.7 Helpers
@@ -139,15 +139,17 @@ Because the model inputs changed, checkpoints from before the change are refused
 
 | File | Columns |
 |---|---|
-| `{season}_pitching_data.csv` | `ID` (MLBAM) + `PITCHING_FIELDS[1:]` (76 features) |
-| `{season}_batting_data.csv` | `ID` + `BATTING_FIELDS[1:]` (90 columns: 89 features + `OBP`) |
+| `{season}_pitching_data.csv` | `ID` (MLBAM) + `PITCHING_FIELDS[1:]` (97 features) |
+| `{season}_batting_data.csv` | `ID` + `BATTING_FIELDS[1:]` (79 columns: 78 features + `OBP`) |
 | `{season}_pitcher_obp_batter.csv` | `pitcher` (MLBAM), `obp` (float, 0–1), `batter` (MLBAM) |
 
 Produced by `preprocessing.py` [03.1] for the player pool (PA/IP ≥ `MIN_PA`/`MIN_IP` [03.7]); `pool.json` in the same folder records the minimums and counts. Column order must match `config` field order.
 
 ## 04.10 Sizes with the default split
 
-236 pitchers and 438 batters in the global mapping. Edges: train 25,519 / val 3,941 / test 4,831.
+1,081 pitchers and 1,448 batters in the global mapping. Edges: train 329,647 (7 season graphs) / val 65,522 / test 64,327.
+Labeled batters (`label_all_train_seasons`): train 2,800 / val 423 / test 420.
+(Old qualified FanGraphs data: 236 pitchers, 438 batters, edges 25,519 / 3,941 / 4,831.)
 Labeled batters (mask = 1): train 83 / val 86 / test 84.
 
 ## 04.11 Batter feature options
@@ -158,8 +160,8 @@ CSV DataFrame. `features` is any object with bool attributes `include_current_ob
 
 | Option | Effect |
 |---|---|
-| default | drop `ID` and `OBP`, giving 89 columns in CSV order (identical to the pre-option behavior) |
-| `include_current_obp` | keep this season's `OBP` in its CSV position, giving 90 columns. Not leakage: the target is next season's OBP. |
+| default | drop `ID` and `OBP`, giving 78 columns in CSV order (identical to the pre-option behavior) |
+| `include_current_obp` | keep this season's `OBP` in its CSV position, giving 79 columns. Not leakage: the target is next season's OBP. |
 | `per_pa_rates` | divide each `BATTING_COUNT_FIELDS` [01.2] column by `PA` and rename it `<stat>/PA`. PA and G stay raw, and rate and percentage stats are untouched. |
 
 **Returns:** a float64 DataFrame without `ID`.

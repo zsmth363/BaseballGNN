@@ -34,7 +34,7 @@ Decorated with `@torch.no_grad()`. Computes a baseline masked MSE, then for each
 column `j` shuffles that column across **all** batter rows (`torch.randperm`), recomputes the
 masked MSE, and restores the column.
 
-**Returns:** `np.ndarray[89]` of `mse_permuted - mse_baseline`. Higher means the model relies on
+**Returns:** `np.ndarray[F]` (F = batter feature width, 78 by default) of `mse_permuted - mse_baseline`. Higher means the model relies on
 the feature more; values near 0 or below mean it is unused or noise. One permutation per feature,
 so results are noisy. The randomness is covered by `set_seed` [06.1].
 

@@ -18,7 +18,7 @@ correct regardless of the current working directory.
 | `ROOT` | `Path(__file__).resolve().parents[2]` | repository root |
 | `DATA_DIR` | `ROOT / "data"` | raw season CSVs from pybaseball |
 | `GNN_DATA_DIR` | `DATA_DIR / "gnn_data_long"` | preprocessed node and edge CSVs (model input) |
-| `ID_MAP_DIR` | `ROOT / "id_maps"` | per-season FanGraphs↔MLBAM ID maps |
+| `ID_MAP_DIR` | `ROOT / "id_maps"` | per-season FanGraphs↔MLBAM ID maps (legacy, no longer written) |
 | `LOG_DIR` | `ROOT / "logs"` | `preprocessing.log` |
 | `CONFIG_DIR` | `ROOT / "configs"` | run configuration TOML files [09.3] |
 | `RUNS_DIR` | `ROOT / "runs"` | one subdirectory per training run [09.7] |
@@ -32,14 +32,15 @@ correct regardless of the current working directory.
 |---|---|---|
 | `MIN_PA` | `int` = **50** | player pool: a batter-season is a node only with PA ≥ this. Used by `fetch` (`qual=`) and enforced by `preprocess` [02.2, 03.7]; `--min-pa` overrides |
 | `MIN_IP` | `int` = **50** | player pool: minimum pitcher IP; `--min-ip` overrides |
-| `PITCHING_FIELDS` | `tuple[str]`, 77 items | FanGraphs pitching columns kept as pitcher node features. Index 0 is `"IDfg"`, replaced by `"ID"` (MLBAM) during preprocessing. |
-| `BATTING_FIELDS` | `tuple[str]`, 91 items | FanGraphs batting columns kept as batter node features. Index 0 is `"IDfg"`. Includes `"OBP"`. |
-| `BATTING_COUNT_FIELDS` | `tuple[str]`, 38 items | batter stats that grow with playing time (AB, H, HR, BB, SO, Pitches, WAR, WPA, ...). With `features.per_pa_rates` they are divided by PA and renamed `<stat>/PA` [04.11]. PA and G stay raw. |
-| `PITCHING_DIM` | `int` = `len(PITCHING_FIELDS) - 1` = **76** | pitcher feature size (drops `ID`) |
-| `BATTING_DIM` | `int` = `len(BATTING_FIELDS) - 2` = **89** | **default** batter feature size (drops `ID` and `OBP`); 90 with `features.include_current_obp`. Code that builds models reads the width from the graph instead [09.6]. |
+| `PITCHING_FIELDS` | `tuple[str]`, 98 items | pitcher node feature columns built by `data/sources.py` (Stats API + Savant + bWAR, sources in [02.6]). Index 0 is `"ID"` (MLBAM). |
+| `BATTING_FIELDS` | `tuple[str]`, 80 items | batter node feature columns, index 0 `"ID"`. Includes `"OBP"` (computed exactly from counts). |
+| `PITCH_USAGE_FIELDS` | `tuple[str]` | `FF% SI% FC% SL% CU% CH% FS%`: pitch-usage shares, filled with 0 when missing [03.5] |
+| `BATTING_COUNT_FIELDS` | `tuple[str]`, 33 items | batter stats that grow with playing time (AB, H, HR, BB, SO, Pitches, GB/FB/LD/PU counts, WAR and bWAR run components, ...). With `features.per_pa_rates` they are divided by PA and renamed `<stat>/PA` [04.11]. PA and G stay raw. |
+| `PITCHING_DIM` | `int` = `len(PITCHING_FIELDS) - 1` = **97** | pitcher feature size (drops `ID`) |
+| `BATTING_DIM` | `int` = `len(BATTING_FIELDS) - 2` = **78** | **default** batter feature size (drops `ID` and `OBP`); 79 with `features.include_current_obp`. Code that builds models reads the width from the graph instead [09.6]. |
 
 Fields are tuples so they can't be mutated by accident. Callers that need a list must pass a
-copy (`list(PITCHING_FIELDS)`), because `GNN_data_preprocess` [03.3] overwrites `fields[0]`.
+copy (`list(PITCHING_FIELDS)`), because `GNN_data_preprocess` [03.3] can overwrite `fields[0]` (legacy `IDfg` input).
 
 The season split and other experiment settings are not here; they are in the run config [09.3].
 
