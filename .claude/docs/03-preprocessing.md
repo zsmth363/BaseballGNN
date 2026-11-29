@@ -12,7 +12,7 @@
 
 ## 03.1 `main()` and its current state
 
-**Arguments:** none. **Returns:** `None`. Entry point: `python scripts/preprocess.py`.
+**Arguments:** none. **Returns:** `None`. Entry point: `baseball-gnn preprocess` [09.2].
 
 1. Configures logging to `logs/preprocessing.log` [03.6] and creates `GNN_DATA_DIR`.
 2. Lists `DATA_DIR` files containing `"pitching"`, `"batting"`, and `"pitch_"`, then `zip`s the

@@ -1,0 +1,22 @@
+# Default run configuration. Copy this file to make an experiment variant and pass it with
+#   baseball-gnn train --config configs/<name>.toml
+# Any value can also be overridden on the command line (see `baseball-gnn train --help`).
+
+seed = 42
+
+[data]
+train_seasons = ["2015", "2016", "2017", "2018", "2019", "2020", "2021"]
+val_season = "2022"
+test_season = "2023"
+
+[model]
+embed_dim = 16
+hidden = 64
+
+[training]
+epochs = 149
+lr = 1e-4
+device = "auto"          # "auto", "cpu", or "cuda"
+
+[evaluation]
+top_n_features = 20      # bars shown in the feature-importance chart

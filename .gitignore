@@ -5,4 +5,5 @@ logs/
 __pycache__/
 *.egg-info/
 .venv/
+/runs/
 /figures/

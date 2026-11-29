@@ -1,0 +1,148 @@
+# 09 — CLI, run configuration, and pipeline
+
+## Index
+- 09.1 End-to-end flow
+- 09.2 CLI commands (`src/baseball_gnn/cli.py`)
+- 09.3 Run configuration (`configs/*.toml`, `src/baseball_gnn/run_config.py`)
+- 09.4 `pipeline.train(cfg, run_name=None)`
+- 09.5 `pipeline.test(run_dir=None, show=False)`
+- 09.6 Pipeline helpers
+- 09.7 Run directory layout
+
+---
+
+## 09.1 End-to-end flow
+
+```
+baseball-gnn fetch        pybaseball         -> data/{season}_{pitching,batting}_data.csv   [02]
+(earlier, manual)         Statcast           -> data/{season}_pitch_data.csv                [02.4]
+baseball-gnn preprocess   ID map + edges     -> data/gnn_data_long/*.csv (writes disabled)  [03.1]
+baseball-gnn train        graphs + training  -> runs/<name>/checkpoint.pt, history, loss curve
+baseball-gnn test         evaluate test set  -> runs/<name>/metrics.json + figures
+baseball-gnn pipeline     train then test (add --with-data to fetch + preprocess first)
+```
+
+`data/gnn_data_long/` already exists, so day to day only `train` / `test` / `pipeline` are needed.
+`python -m baseball_gnn <command>` is equivalent to `baseball-gnn <command>`. The `baseball-gnn`
+executable is installed into `.venv/Scripts/` by `pip install -e .` from `[project.scripts]` in
+`pyproject.toml` [01.3].
+
+## 09.2 CLI commands (`src/baseball_gnn/cli.py`)
+
+| Command | Arguments | Does |
+|---|---|---|
+| `fetch` | none | `data.fetch.main()` [02.2] |
+| `preprocess` | none | `data.preprocessing.main()` [03.1] |
+| `train` | config options (below) | `pipeline.train` [09.4] |
+| `test` | `--run DIR` (default: latest run with a checkpoint), `--show` | `pipeline.test` [09.5] |
+| `pipeline` | config options, `--with-data`, `--show` | optional fetch + preprocess, then train, then test on the new run |
+
+**Config options** (on `train` and `pipeline`, added by `_add_config_args`):
+
+| Flag | Overrides |
+|---|---|
+| `--config PATH` | TOML file to load (default `configs/default.toml`) |
+| `--name NAME` | run directory name under `runs/` (default: timestamp `YYYYMMDD-HHMMSS`) |
+| `--seed` | `seed` |
+| `--epochs`, `--lr`, `--device {auto,cpu,cuda}` | `training.*` |
+| `--hidden`, `--embed-dim` | `model.*` |
+| `--train-seasons YEAR...`, `--val-season`, `--test-season` | `data.*` |
+
+`_build_config(args)` loads the TOML, then applies any flag that isn't `None`. `main(argv=None)`
+catches `FileExistsError` (run name taken) and `FileNotFoundError` (no runs yet), prints
+`error: ...`, and exits with status 1. Command handlers import their modules lazily, so `--help` is fast.
+
+**To add a command:** write `cmd_<name>(args)`, register it in `build_parser()` with
+`set_defaults(func=...)`, put the logic in package code (not in `cli.py`), and update this doc.
+
+## 09.3 Run configuration
+
+`configs/default.toml` is the default. Copy it to create experiment variants.
+
+```toml
+seed = 42
+[data]        train_seasons = ["2015", ..., "2021"]   val_season = "2022"   test_season = "2023"
+[model]       embed_dim = 16   hidden = 64
+[training]    epochs = 149   lr = 1e-4   device = "auto"
+[evaluation]  top_n_features = 20
+```
+
+`run_config.py` mirrors this with dataclasses: `RunConfig(seed, data: DataConfig, model:
+ModelConfig, training: TrainingConfig, evaluation: EvaluationConfig)`. The dataclass defaults
+match `default.toml`.
+
+| Function | Args | Returns |
+|---|---|---|
+| `load_config(path=None)` | TOML path, default `CONFIG_DIR/default.toml` | `RunConfig`; seasons coerced to `str` |
+| `RunConfig.from_dict(d)` | nested dict (TOML or checkpoint) | `RunConfig`; unknown keys raise `TypeError` |
+| `RunConfig.to_dict()` | | nested dict (`dataclasses.asdict`) |
+| `to_toml(cfg)` | `RunConfig` | TOML text (written as `runs/<name>/config.toml`) |
+
+A run's saved `config.toml` can be passed back with `--config` to repeat that run exactly.
+**To add a setting:** add a field to the right dataclass, put it in `default.toml`, use it in
+`pipeline.py`, and add a CLI override in `_add_config_args` / `_build_config` if it's useful.
+
+Fixed constants (feature fields and dims) stay in `config.py` [01.2]. Anything you might vary
+between experiments belongs in the run config.
+
+## 09.4 `pipeline.train(cfg, run_name=None)`
+
+1. `new_run_dir(run_name)` creates `runs/<name>/figures/` and writes `config.toml`.
+2. `set_seed(cfg.seed)` [06.1]; resolves the device.
+3. `load_graphs(cfg)` [09.6] builds and scales the graphs; prints the validation baseline MSE.
+4. Builds `SeasonOBPModel` [05.2] from `cfg.model`; `Adam(lr=cfg.training.lr)`.
+5. Runs `cfg.training.epochs` epochs of `train_one_epoch` + `eval_epoch` [06.2–06.3], printing
+   `Epoch NNN | Train x | Val y` each epoch.
+6. Saves `checkpoint.pt`, `history.json`, and `figures/loss_curves.png` [08.2].
+
+**Returns:** `Path` of the run directory.
+
+**Checkpoint contents** (`torch.save` dict): `model_state`, `config` (dict), `pmapping` and
+`bmapping` (`{int MLBAM ID: node index}`), `train_mean` (float, mean of masked train targets).
+Load it with `torch.load(..., weights_only=False)`.
+
+## 09.5 `pipeline.test(run_dir=None, show=False)`
+
+1. Uses `run_dir`, or `latest_run_dir()` if none is given. Loads the checkpoint and rebuilds `RunConfig` from it.
+2. `set_seed(cfg.seed)`; rebuilds graphs with `load_graphs(cfg)`. Scalers are refit on the same
+   training data, which is deterministic. **Raises `RuntimeError`** if the rebuilt ID mappings
+   differ from the checkpoint's, which means `data/gnn_data_long/` changed since training.
+3. Loads the weights, evaluates the validation set, and predicts the test set [06.4].
+4. Writes `metrics.json`: `test_season`, `target_season`, `n_test_batters`, `test_mse`, `test_mae`,
+   `test_baseline_mse` (predict train mean), `beats_baseline`, `val_mse`, `val_baseline_mse`.
+5. Figures: `pred_vs_true_test.png` [08.3], two PCA plots [07.2], and `feature_importance.png`
+   [07.3, 08.5].
+6. `plt.show()` if `show`, then closes all figures.
+
+**Returns:** the metrics `dict`.
+
+## 09.6 Pipeline helpers
+
+| Function | Returns |
+|---|---|
+| `resolve_device(name)` | `torch.device`; `"auto"` → CUDA if available, else CPU |
+| `new_run_dir(name=None)` | new `Path` under `RUNS_DIR`; raises `FileExistsError` if it exists |
+| `latest_run_dir()` | run with the newest `checkpoint.pt`; raises `FileNotFoundError` if none |
+| `load_graphs(cfg)` | `(train_graph, val_graph, test_graph, pmapping, bmapping, train_mean)`, scaled [04.2, 04.8] |
+| `build_model(cfg, pmapping, bmapping)` | `SeasonOBPModel` sized from the mappings and `cfg.model` |
+| `baseline_mse(graph, mean)` | MSE of predicting `mean` for the graph's masked batters |
+
+## 09.7 Run directory layout (`runs/`, gitignored)
+
+```
+runs/<name>/
+  config.toml          exact config used (reusable with --config)
+  checkpoint.pt        weights + config + ID mappings + train mean
+  history.json         train_loss[], val_loss[], val_baseline_mse
+  metrics.json         written by test
+  figures/
+    loss_curves.png            (train)
+    pred_vs_true_test.png      (test)
+    pca_embeddings.png         (test)
+    pca_raw_features.png       (test)
+    feature_importance.png     (test)
+```
+
+Verified: `baseball-gnn train` with the default config reproduces the earlier seed-42 result
+(final Val 0.0013), and `test` on that run reports `val_mse` 0.00126 and `test_mse` 0.00124 against
+a test baseline of 0.00089.

@@ -8,7 +8,7 @@ Graph neural networks over pitcher–batter matchups for predicting batter OBP.
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-pip install -e .
+pip install -e .          # installs the baseball-gnn command
 ```
 
 ## Layout
@@ -24,7 +24,11 @@ src/baseball_gnn/
   models/             OBPGraphModel, OBPGraphModelWithEmbeddings, SeasonOBPModel
   training.py         train/eval loops
   analysis.py         embedding PCA, permutation importance
-scripts/              entry points (fetch_data, preprocess, train_season_obp)
+  run_config.py       run settings loaded from configs/*.toml
+  pipeline.py         train / test steps
+  cli.py              the baseball-gnn command
+configs/              run configuration files (default.toml)
+runs/                 one folder per training run (checkpoint, metrics, figures)
 archive/              early prototypes, kept for reference
 docs/                 project write-ups
 ```
@@ -32,7 +36,10 @@ docs/                 project write-ups
 ## Usage
 
 ```
-python scripts/fetch_data.py
-python scripts/preprocess.py
-python scripts/train_season_obp.py
+baseball-gnn pipeline                        # train + test with configs/default.toml
+baseball-gnn train --name exp1 --epochs 300  # train only; any config value can be overridden
+baseball-gnn test --run runs/exp1            # evaluate a run (default: latest)
+baseball-gnn fetch                           # re-download raw season stats
+baseball-gnn preprocess                      # rebuild model input CSVs
+baseball-gnn <command> --help                # all options
 ```

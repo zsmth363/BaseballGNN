@@ -2,7 +2,7 @@
 
 ## Index
 - 01.1 `paths.py` — filesystem locations
-- 01.2 `config.py` — feature fields, dimensions, season split
+- 01.2 `config.py` — feature fields and dimensions
 - 01.3 `pyproject.toml` — packaging
 - 01.4 `.gitignore` — what is not tracked
 
@@ -20,7 +20,8 @@ correct regardless of the current working directory.
 | `GNN_DATA_DIR` | `DATA_DIR / "gnn_data_long"` | preprocessed node and edge CSVs (model input) |
 | `ID_MAP_DIR` | `ROOT / "id_maps"` | per-season FanGraphs↔MLBAM ID maps |
 | `LOG_DIR` | `ROOT / "logs"` | `preprocessing.log` |
-| `FIGURES_DIR` | `ROOT / "figures"` | PNGs written by `scripts/train_season_obp.py` |
+| `CONFIG_DIR` | `ROOT / "configs"` | run configuration TOML files [09.3] |
+| `RUNS_DIR` | `ROOT / "runs"` | one subdirectory per training run [09.7] |
 
 `ROOT` relies on the `src/baseball_gnn/paths.py` depth. If the file moves, fix `parents[2]`.
 
@@ -32,30 +33,30 @@ correct regardless of the current working directory.
 | `BATTING_FIELDS` | `tuple[str]`, 91 items | FanGraphs batting columns kept as batter node features. Index 0 is `"IDfg"`. Includes `"OBP"`. |
 | `PITCHING_DIM` | `int` = `len(PITCHING_FIELDS) - 1` = **76** | pitcher feature size (drops `ID`) |
 | `BATTING_DIM` | `int` = `len(BATTING_FIELDS) - 2` = **89** | batter feature size (drops `ID` and `OBP`) |
-| `TRAIN_SEASONS` | `list[str]` | `["2015", …, "2021"]` |
-| `VAL_SEASON` | `str` | `"2022"` |
-| `TEST_SEASON` | `str` | `"2023"` |
 
 Fields are tuples so they can't be mutated by accident. Callers that need a list must pass a
 copy (`list(PITCHING_FIELDS)`), because `GNN_data_preprocess` [03.3] overwrites `fields[0]`.
+
+The season split and other experiment settings are not here; they are in the run config [09.3].
 
 The CSVs in `data/gnn_data_long/` must have exactly these columns (with `ID` first) for the dims to
 hold. Batter column order in the CSV defines feature order; see `get_batter_feature_names` [07.4].
 
 ## 01.3 `pyproject.toml`
 
-Minimal setuptools config: project `baseball-gnn` 0.1.0, `requires-python >= 3.10`, packages found
-under `src/`. Dependencies are **not** declared here; they live in `requirements.txt`. Install with:
+Minimal setuptools config: project `baseball-gnn` 0.1.0, `requires-python >= 3.11` (for `tomllib`),
+packages found under `src/`. `[project.scripts]` installs the `baseball-gnn` command [09.2]. Dependencies are **not** declared here; they live in `requirements.txt`. Install with:
 
 ```
 pip install -r requirements.txt
 pip install -e .
 ```
 
-The editable install is what lets `scripts/*.py` import `baseball_gnn` from any directory.
+The editable install makes `baseball_gnn` importable from any directory and puts `baseball-gnn` on
+the venv's PATH. Re-run it after changing `[project.scripts]`.
 
 ## 01.4 `.gitignore`
 
-Ignores `/data`, `/id_maps`, `/figures/`, `logs/`, `*.log`, `__pycache__/`, `*.egg-info/`, `.venv/`.
+Ignores `/data`, `/id_maps`, `/runs/`, `/figures/` (old script output), `logs/`, `*.log`, `__pycache__/`, `*.egg-info/`, `.venv/`.
 `/data` and `/id_maps` are anchored to the root on purpose; an unanchored `data` pattern once
 hid `src/baseball_gnn/data/` from git.
