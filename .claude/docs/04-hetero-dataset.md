@@ -5,12 +5,13 @@
 - 04.2 `load_all_data(path, train_seasons, val_season, test_season)`
 - 04.3 `build_multi_season_graph(seasons, path, pmapping, bmapping)`
 - 04.4 `build_season_graph(season, path, pmapping, bmapping)`
-- 04.5 `load_batter_features(files, target_files, path, mapping, feature_dim)`
+- 04.5 `load_batter_features(files, target_files, path, mapping, features=None)`
 - 04.6 `load_pitcher_features(files, path, mapping, feature_dim)`
 - 04.7 `load_edges(files, path, pmapping, bmapping)`, `build_global_mappings(all_files, path)`, `load_node_features_aligned(...)`
 - 04.8 `scale_graph_features(train_graph, val_graph, test_graph)`
 - 04.9 Input file formats (`data/gnn_data_long/`)
 - 04.10 Sizes with the default split
+- 04.11 Batter feature options: `batter_feature_frame`, `batter_feature_names`
 
 ---
 
@@ -22,7 +23,7 @@ Every graph is a `torch_geometric.data.HeteroData`:
 |---|---|---|
 | `["pitcher"].x` | `[num_pitchers, 76]` float32 | pitcher season stats; zero rows for pitchers absent that season |
 | `["pitcher"].mask` | `[num_pitchers]` float32 0/1 | 1 if the pitcher has stats that season |
-| `["batter"].x` | `[num_batters, 89]` float32 | batter season stats (no `ID`, no `OBP`) |
+| `["batter"].x` | `[num_batters, 89 or 90]` float32 | batter season stats from `batter_feature_frame` [04.11]; default has no `ID`, no `OBP` |
 | `["batter"].y` | `[num_batters]` float32 | **next-season OBP** (0 where unknown) |
 | `["batter"].mask` | `[num_batters]` float32 0/1 | 1 if the batter has features this season **and** a target next season |
 | `["pitcher","obp","batter"].edge_index` | `[2, E]` long | matchup edges (row 0 = pitcher index, row 1 = batter index) |
@@ -32,7 +33,7 @@ Every graph is a `torch_geometric.data.HeteroData`:
 Node count is **global** across all loaded seasons (see 04.7 mappings). Every graph has the same
 node set and index, and players missing from a season are zero-filled and masked out.
 
-## 04.2 `load_all_data(path, train_seasons, val_season, test_season)`
+## 04.2 `load_all_data(path, train_seasons, val_season, test_season, features=None)`
 
 Main entry point.
 
@@ -42,6 +43,7 @@ Main entry point.
 | `train_seasons` | `list[str]` | e.g. `cfg.data.train_seasons` [09.3] |
 | `val_season` | `str` | e.g. `"2022"` |
 | `test_season` | `str` | e.g. `"2023"` |
+| `features` | `FeatureConfig` or None | batter feature options [04.11]; passed down to every season graph |
 
 **Returns:** `(train_graph, val_graph, test_graph, pmapping, bmapping)`
 - graphs: `HeteroData` (train from 04.3, val/test from 04.4)
@@ -50,7 +52,7 @@ Main entry point.
 The seasons used for ID mappings include `test_season + 1`, so test-season targets can be found.
 Files are selected by **substring match** of the season string in the filename.
 
-## 04.3 `build_multi_season_graph(seasons, path, pmapping, bmapping)`
+## 04.3 `build_multi_season_graph(seasons, path, pmapping, bmapping, features=None)`
 
 Builds the training graph.
 - **Node features, targets, masks:** taken from the *last* season in `seasons` only (not
@@ -63,7 +65,7 @@ Builds the training graph.
 **Returns:** `HeteroData`. This calls `build_season_graph` once more for the last season than
 needed, so each training season's CSVs are read about twice.
 
-## 04.4 `build_season_graph(season, path, pmapping, bmapping)`
+## 04.4 `build_season_graph(season, path, pmapping, bmapping, features=None)`
 
 | Arg | Type | Meaning |
 |---|---|---|
@@ -79,7 +81,7 @@ Files used (by substring):
 **Returns:** `(data, pmask, bmask)`: the `HeteroData` described in 04.1, plus the pitcher and
 batter masks (same tensors as `data[...].mask`).
 
-## 04.5 `load_batter_features(files, target_files, path, mapping, feature_dim)`
+## 04.5 `load_batter_features(files, target_files, path, mapping, features=None)`
 
 | Arg | Meaning |
 |---|---|
@@ -87,10 +89,10 @@ batter masks (same tensors as `data[...].mask`).
 | `target_files` | next season's batting CSV names |
 | `path` | directory |
 | `mapping` | `bmapping` |
-| `feature_dim` | `BATTING_DIM` (89) |
+| `features` | feature options [04.11]; the feature width is taken from the resulting table |
 
 **Returns:** `(x, y, mask)`
-- `x [N, 89]`: each row is the CSV row minus `ID` and `OBP`, in CSV column order
+- `x [N, F]`: each row is `batter_feature_frame(csv, features)` [04.11] (default F = 89: CSV row minus `ID` and `OBP`)
 - `y [N]`: next-season `OBP` (0 if absent)
 - `mask [N]`: `appeared_this_season * has_next_season_target`
 
@@ -138,3 +140,20 @@ Produced by `preprocessing.py` [03.1]. Column order must match `config` field or
 
 236 pitchers and 438 batters in the global mapping. Edges: train 25,519 / val 3,941 / test 4,831.
 Labeled batters (mask = 1): train 83 / val 86 / test 84.
+
+## 04.11 Batter feature options
+
+**`batter_feature_frame(df, features=None)`**: builds the batter feature table from one batting
+CSV DataFrame. `features` is any object with bool attributes `include_current_obp` and
+`per_pa_rates` (normally `run_config.FeatureConfig` [09.3]). `None` means both are False.
+
+| Option | Effect |
+|---|---|
+| default | drop `ID` and `OBP`, giving 89 columns in CSV order (identical to the pre-option behavior) |
+| `include_current_obp` | keep this season's `OBP` in its CSV position, giving 90 columns. Not leakage: the target is next season's OBP. |
+| `per_pa_rates` | divide each `BATTING_COUNT_FIELDS` [01.2] column by `PA` and rename it `<stat>/PA`. PA and G stay raw, and rate and percentage stats are untouched. |
+
+**Returns:** a float64 DataFrame without `ID`.
+
+**`batter_feature_names(path, season, features=None)`**: the column names of that table for a
+season's batting file, i.e. the `batter.x` column order. Used to label feature importance [07.4].

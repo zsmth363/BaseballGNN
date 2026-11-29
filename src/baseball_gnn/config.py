@@ -21,6 +21,16 @@ BATTING_FIELDS = ("IDfg", "Age", "G", "AB", "PA", "H", "1B", "2B", "3B", "HR", "
                   "SF%", "SFv", "O-Swing%", "Z-Swing%", "Swing%","O-Contact%", "Z-Contact%", "Contact%",
                   "Zone%", "F-Strike%", "SwStr%","BsR","FA% (sc)","Pull%", "Cent%", "Oppo%","Soft%", "Med%", "Hard%","TTO%")
 
-# Model input sizes. Pitchers drop "ID"; batters drop "ID" and "OBP".
+# Batter stats that accumulate with playing time. With the per_pa_rates feature option these
+# are divided by PA (and renamed "<stat>/PA") so seasons of different length are comparable.
+# PA and G stay raw so the model still sees playing time.
+BATTING_COUNT_FIELDS = ("AB", "H", "1B", "2B", "3B", "HR", "R", "RBI", "BB", "IBB", "SO", "HBP",
+                        "SF", "SH", "GDP", "SB", "CS", "GB", "FB", "LD", "IFFB", "Pitches", "Balls",
+                        "Strikes", "IFH", "BU", "BUH", "wRAA", "wRC", "Bat", "Rep", "Pos", "RAR",
+                        "WAR", "WPA", "WPA/LI", "Clutch", "BsR")
+
+# Default model input sizes. Pitchers drop "ID"; batters drop "ID" and "OBP".
+# With include_current_obp the batter size is BATTING_DIM + 1; code should read the actual size
+# from the graph (graph["batter"].x.shape[1]) rather than assume this constant.
 PITCHING_DIM = len(PITCHING_FIELDS) - 1  # 76
 BATTING_DIM = len(BATTING_FIELDS) - 2    # 89

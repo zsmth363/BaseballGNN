@@ -5,6 +5,7 @@
     baseball-gnn train [options]        train a model into runs/<name>/
     baseball-gnn test [--run DIR]       evaluate a trained run (default: latest)
     baseball-gnn pipeline [options]     train then test (optionally fetch + preprocess first)
+    baseball-gnn compare [RUN ...]      compare tested runs against the baseline
     baseball-gnn feature-pca [options]  PCA of batter features vs next-season OBP
 
 `python -m baseball_gnn ...` works the same way.
@@ -29,6 +30,10 @@ def _add_config_args(p):
     g.add_argument("--train-seasons", nargs="+", metavar="YEAR")
     g.add_argument("--val-season")
     g.add_argument("--test-season")
+    g.add_argument("--current-obp", action=argparse.BooleanOptionalAction, default=None,
+                   help="include this season's OBP as a batter feature")
+    g.add_argument("--per-pa-rates", action=argparse.BooleanOptionalAction, default=None,
+                   help="convert batter counting stats to per-PA rates")
 
 
 def _build_config(args):
@@ -43,6 +48,8 @@ def _build_config(args):
         ("data", "train_seasons"): args.train_seasons,
         ("data", "val_season"): args.val_season,
         ("data", "test_season"): args.test_season,
+        ("features", "include_current_obp"): args.current_obp,
+        ("features", "per_pa_rates"): args.per_pa_rates,
     }
     for keys, value in overrides.items():
         if value is None:
@@ -84,6 +91,23 @@ def cmd_pipeline(args):
     test(run_dir, show=args.show)
 
 
+def cmd_compare(args):
+    import pandas as pd
+    from baseball_gnn.pipeline import compare
+    per_run, by_variant = compare(args.runs or None)
+    with pd.option_context("display.width", 200, "display.max_columns", 20, "display.float_format", "{:.5f}".format):
+        print("Per run:")
+        print(per_run.to_string(index=False))
+        print()
+        print("By variant (runs that differ only in seed are grouped; beats_baseline = seeds that beat it):")
+        print(by_variant.to_string(index=False))
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        per_run.to_csv(args.out, index=False)
+        by_variant.to_csv(args.out.with_name(args.out.stem + "_by_variant.csv"), index=False)
+        print(f"Saved {args.out} and its _by_variant.csv")
+
+
 def cmd_feature_pca(args):
     from baseball_gnn.feature_analysis import analyze
     from baseball_gnn.paths import ANALYSIS_DIR
@@ -120,6 +144,11 @@ def build_parser():
     p.add_argument("--with-data", action="store_true", help="run fetch and preprocess first")
     p.add_argument("--show", action="store_true", help="also open the test figures in windows")
     p.set_defaults(func=cmd_pipeline)
+
+    p = sub.add_parser("compare", help="tabulate metrics of tested runs against the baseline")
+    p.add_argument("runs", nargs="*", type=Path, help="run directories (default: every tested run in runs/)")
+    p.add_argument("--out", type=Path, help="also save the per-run table to this CSV")
+    p.set_defaults(func=cmd_compare)
 
     p = sub.add_parser("feature-pca", help="PCA of batter features vs next-season OBP")
     p.add_argument("--config", type=Path, help="take train seasons from this config (default: configs/default.toml)")

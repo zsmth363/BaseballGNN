@@ -8,7 +8,6 @@ import numpy as np
 import torch
 
 from baseball_gnn.analysis import feature_embd_analysis, get_batter_feature_names, permutation_importance
-from baseball_gnn.config import BATTING_DIM, PITCHING_DIM
 from baseball_gnn.data.hetero_dataset import load_all_data, scale_graph_features
 from baseball_gnn.models import SeasonOBPModel
 from baseball_gnn.paths import GNN_DATA_DIR, RUNS_DIR
@@ -49,16 +48,17 @@ def load_graphs(cfg):
     """Build and scale train/val/test graphs for the configured seasons."""
     d = cfg.data
     train_graph, val_graph, test_graph, pmapping, bmapping = load_all_data(
-        GNN_DATA_DIR, d.train_seasons, d.val_season, d.test_season)
+        GNN_DATA_DIR, d.train_seasons, d.val_season, d.test_season, features=cfg.features)
     # Mean of real (masked) training targets, for the predict-the-mean baseline
     train_mean = float(train_graph["batter"].y[train_graph["batter"].mask == 1].mean())
     train_graph, val_graph, test_graph, _, _ = scale_graph_features(train_graph, val_graph, test_graph)
     return train_graph, val_graph, test_graph, pmapping, bmapping, train_mean
 
 
-def build_model(cfg, pmapping, bmapping):
+def build_model(cfg, graph, pmapping, bmapping):
+    """SeasonOBPModel sized from the mappings and the graph's actual feature widths."""
     return SeasonOBPModel(num_pitchers=len(pmapping), num_batters=len(bmapping),
-                          pitcher_in=PITCHING_DIM, batter_in=BATTING_DIM,
+                          pitcher_in=graph["pitcher"].x.shape[1], batter_in=graph["batter"].x.shape[1],
                           embed_dim=cfg.model.embed_dim, hidden=cfg.model.hidden)
 
 
@@ -81,7 +81,7 @@ def train(cfg: RunConfig, run_name=None):
     val_baseline = baseline_mse(val_graph, train_mean)
     print(f"Baseline val MSE (always predict train mean): {val_baseline:.5f}")
 
-    model = build_model(cfg, pmapping, bmapping).to(device)
+    model = build_model(cfg, train_graph, pmapping, bmapping).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg.training.lr)
 
     train_losses, val_losses = [], []
@@ -123,7 +123,7 @@ def test(run_dir=None, show=False):
        {int(k): v for k, v in bmapping.items()} != ckpt["bmapping"]:
         raise RuntimeError("Player ID mappings differ from training. Has data/gnn_data_long/ changed since this run?")
 
-    model = build_model(cfg, pmapping, bmapping).to(device)
+    model = build_model(cfg, test_graph, pmapping, bmapping).to(device)
     model.load_state_dict(ckpt["model_state"])
 
     val_loss, _, _ = eval_epoch(model, val_graph, device)
@@ -149,7 +149,7 @@ def test(run_dir=None, show=False):
                       path=fig_dir / "pred_vs_true_test.png")
     feature_embd_analysis(model, test_graph, device, out_dir=fig_dir)
     importances = permutation_importance(model, test_graph, device)
-    names = get_batter_feature_names(GNN_DATA_DIR, cfg.data.test_season)
+    names = get_batter_feature_names(GNN_DATA_DIR, cfg.data.test_season, cfg.features)
     plot_feature_importance(importances, names, top_n=cfg.evaluation.top_n_features,
                             path=fig_dir / "feature_importance.png")
 
@@ -160,3 +160,50 @@ def test(run_dir=None, show=False):
         plt.show()
     plt.close("all")
     return metrics
+
+
+def compare(run_dirs=None):
+    """
+    Tabulate test metrics for trained-and-tested runs.
+
+    Args:
+        run_dirs: list of run directories; default = every run under runs/ with a metrics.json.
+
+    Returns:
+        (per_run, by_variant) DataFrames. `per_run` has one row per run. `by_variant` groups runs
+        whose configs differ only in seed and reports the mean and std of each metric plus how many
+        seeds beat the baseline.
+    """
+    import pandas as pd
+
+    if run_dirs is None:
+        run_dirs = sorted(p for p in RUNS_DIR.glob("*") if (p / "metrics.json").exists()) if RUNS_DIR.exists() else []
+    if not run_dirs:
+        raise FileNotFoundError(f"No tested runs found in {RUNS_DIR}. Run `baseball-gnn pipeline` first.")
+
+    rows = []
+    for d in map(Path, run_dirs):
+        m = json.loads((d / "metrics.json").read_text())
+        cfg = torch.load(d / CHECKPOINT, map_location="cpu", weights_only=False)["config"]
+        variant = {k: v for k, v in cfg.items() if k != "seed"}
+        rows.append({
+            "run": d.name,
+            "variant": json.dumps(variant, sort_keys=True),
+            "current_obp": cfg.get("features", {}).get("include_current_obp", False),
+            "per_pa_rates": cfg.get("features", {}).get("per_pa_rates", False),
+            "seed": cfg["seed"],
+            "val_mse": m["val_mse"], "val_baseline_mse": m["val_baseline_mse"],
+            "test_mse": m["test_mse"], "test_baseline_mse": m["test_baseline_mse"],
+            "test_mae": m["test_mae"], "beats_baseline": m["beats_baseline"],
+        })
+    per_run = pd.DataFrame(rows)
+
+    g = per_run.groupby("variant", sort=False)
+    by_variant = g.agg(current_obp=("current_obp", "first"), per_pa_rates=("per_pa_rates", "first"),
+                       seeds=("seed", "count"),
+                       val_mse=("val_mse", "mean"), val_mse_std=("val_mse", "std"),
+                       test_mse=("test_mse", "mean"), test_mse_std=("test_mse", "std"),
+                       test_baseline_mse=("test_baseline_mse", "first"),
+                       beats_baseline=("beats_baseline", "sum")).reset_index(drop=True)
+    by_variant["test_mse_vs_baseline"] = by_variant["test_mse"] / by_variant["test_baseline_mse"]
+    return per_run.drop(columns="variant"), by_variant

@@ -4,7 +4,7 @@
 - 07.1 `get_batter_embeddings(model, graph, device)`
 - 07.2 `feature_embd_analysis(model, graph, device, out_dir=None)`
 - 07.3 `permutation_importance(model, graph, device)`
-- 07.4 `get_batter_feature_names(path, season)`
+- 07.4 `get_batter_feature_names(path, season, features=None)`
 
 ---
 
@@ -41,9 +41,10 @@ so results are noisy. The randomness is covered by `set_seed` [06.1].
 **Side effects:** moves `graph` to `device`. It temporarily modifies `graph["batter"].x` in place
 and restores it afterwards.
 
-## 07.4 `get_batter_feature_names(path, season)`
+## 07.4 `get_batter_feature_names(path, season, features=None)`
 
-Reads the first `*{season}*batting*` CSV in `path`.
+Thin wrapper around `hetero_dataset.batter_feature_names` [04.11].
 
-**Returns:** `list[str]`, the column names excluding `ID` and `OBP`, in the same order as
-`batter.x` columns. Use this to label the output of 07.3. Raises `RuntimeError` if no file matches.
+**Returns:** `list[str]`, the feature names in the same order as `batter.x` columns for the given
+feature options (e.g. `HR/PA` instead of `HR` with per-PA rates). Use this to label the output of
+07.3. Raises `RuntimeError` if no batting file matches the season.

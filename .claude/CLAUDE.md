@@ -115,10 +115,12 @@ Shared light-mode palette and rc style **[08.1]**.
 
 ### CLI, run configuration, and pipeline → [09]
 One command, `baseball-gnn` (or `python -m baseball_gnn`), with subcommands `fetch`, `preprocess`,
-`train`, `test`, `pipeline` **[09.1–09.2]**. Settings come from `configs/default.toml`, and any
+`train`, `test`, `pipeline`, `compare`, `feature-pca` **[09.1–09.2]**. Settings come from `configs/default.toml`, and any
 value can be overridden with a flag (`--epochs`, `--lr`, `--seed`, ...) **[09.3]**. `train` writes
 a run to `runs/<name>/` (checkpoint, saved config, loss history and curve) **[09.4]**. `test` loads
-a run (latest by default) and writes `metrics.json` plus the evaluation figures **[09.5]**. Run
+a run (latest by default) and writes `metrics.json` plus the evaluation figures **[09.5]**.
+`compare` tabulates runs against the baseline and groups seeds of the same variant **[09.8]**.
+Batter feature options (`[features]`: current-season OBP, per-PA rates) are in **[04.11]**. Run
 layout is in **[09.7]**.
 
 ### Feature analysis → [11]
@@ -133,7 +135,9 @@ input. The 2020 short season distorts counting stats **[11.8]**.
 ### Archive, caveats, status → [10]
 `archive/` holds the first prototypes (homogeneous GAT hit predictor, etc.) **[10.1]**. Known
 modeling caveats such as target-season edges in the graph **[10.2]**. Current result: the model
-does not yet beat the predict-the-mean baseline **[10.3]**.
+does not yet beat the predict-the-mean baseline **[10.3]**, even with current OBP and per-PA rates
+added, while a one-variable linear regression on current OBP does (0.69× baseline). The model and
+training setup are the bottleneck **[10.5]**.
 
 ## Common commands
 
@@ -144,6 +148,8 @@ baseball-gnn train --name exp1 --epochs 300 --lr 5e-4
 baseball-gnn test --run runs/exp1 --show  # omit --run to test the latest run
 baseball-gnn train --config runs/exp1/config.toml --name exp1-repeat
 baseball-gnn feature-pca                  # PCA of batter features vs target -> analysis/feature_pca/
+baseball-gnn pipeline --current-obp --per-pa-rates --name both-s42   # feature options
+baseball-gnn compare                      # all tested runs vs the baseline, grouped by variant
 baseball-gnn fetch                        # re-download season stats (slow)
 ```
 
