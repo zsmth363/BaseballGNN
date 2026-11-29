@@ -137,6 +137,7 @@ There is no test suite. To check a change, run the training script and compare i
 - Season identifiers are **strings** (`"2022"`); files are matched by substring on the filename.
 - Pass `list(PITCHING_FIELDS)` / `list(BATTING_FIELDS)` copies; `GNN_data_preprocess` mutates its
   `fields` argument.
-- Git workflow the user prefers: one branch per issue or feature, commit there, merge into `main`.
-  Ask before pushing.
+- Git workflow the user prefers: one branch per issue or feature, commit there, then merge into
+  `main` with **`git merge --no-ff <branch>`** so each branch shows as its own loop in the history
+  graph (never fast-forward). Ask before pushing.
 - When the code changes, update the matching doc in `.claude/docs/` and this file.
