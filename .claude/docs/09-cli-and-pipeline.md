@@ -36,8 +36,8 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 | `preprocess` | none | `data.preprocessing.main()` [03.1] |
 | `train` | config options (below) | `pipeline.train` [09.4] |
 | `test` | `--run DIR` (default: latest run with a checkpoint), `--show` | `pipeline.test` [09.5] |
-| `pipeline` | config options, `--with-data`, `--show` | optional fetch + preprocess, then train, then test on the new run |
-| `compare` | `RUN...` (default: every tested run), `--out CSV` | `pipeline.compare` [09.8]: per-run and per-variant tables vs. the baseline |
+| `pipeline` | config options, `--with-data`, `--show` | optional fetch + preprocess, then train, then test on the new run; with `--seeds`, one run per seed followed by `compare` on them |
+| `compare` | `RUN...` (default: every tested run), `--out CSV` | `pipeline.compare` [09.8]: per-run and per-variant tables vs. the baseline and references, plus the pooled bootstrap [12.5] |
 | `feature-pca` | `--config`, `--seasons YEAR...`, `--top-n`, `--n-pcs`, `--out-dir` | `feature_analysis.analyze` [11.6]; seasons default to the config's train seasons |
 
 **Config options** (on `train` and `pipeline`, added by `_add_config_args`):
@@ -47,6 +47,7 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 | `--config PATH` | TOML file to load (default `configs/default.toml`) |
 | `--name NAME` | run directory name under `runs/` (default: timestamp `YYYYMMDD-HHMMSS`) |
 | `--seed` | `seed` |
+| `--seeds SEED...` | one run per seed, named `<name>-s<seed>` (name defaults to a timestamp); overrides `--seed` |
 | `--epochs` (max), `--lr`, `--weight-decay`, `--patience`, `--device {auto,cpu,cuda}` | `training.*` |
 | `--num-layers`, `--hidden`, `--embed-dim`, `--dropout` | `model.*` |
 | `--train-seasons YEAR...`, `--val-season`, `--test-season`, `--clip-z` | `data.*` |
@@ -140,10 +141,15 @@ Load it with `torch.load(..., weights_only=False)`.
 2. `set_seed(cfg.seed)`; rebuilds graphs with `load_graphs(cfg)`. Scalers are refit on the same
    training data, which is deterministic. **Raises `RuntimeError`** if the rebuilt ID mappings
    differ from the checkpoint's, which means `data/gnn_data_long/` changed since training.
-3. Loads the weights, evaluates the validation set, and predicts the test set [06.4].
+3. Loads the weights and fits the reference models (`linear`, `ridge`) on the labeled training
+   seasons [12.3]. For val and test it builds a per-batter table with `prediction_table` [09.6] and
+   saves it as `predictions_val.csv` / `predictions_test.csv` (`ID`, `target`, `gnn`, `linear`, `ridge`).
 4. Writes `metrics.json`: `test_season`, `target_season`, `n_test_batters`, `test_mse`, `test_mae`,
-   `test_baseline_mse` (predict train mean), `beats_baseline`, `test_linear_mse` and `beats_linear`
-   (the linear reference [09.6]), `val_mse`, `val_baseline_mse`, `val_linear_mse`.
+   `test_baseline_mse` (predict train mean), `beats_baseline`; for each reference `<ref>` in
+   (`linear`, `ridge`): `test_<ref>_mse`, `beats_<ref>` (point estimate), `diff_vs_<ref>` (GNN MSE
+   minus reference MSE), `diff_vs_<ref>_ci` (`[low, high]`, 95% paired bootstrap over test batters
+   [12.5]), `sig_beats_<ref>` (CI upper bound below 0); then `val_mse`, `val_baseline_mse`,
+   `val_linear_mse`, `val_ridge_mse`, and `ridge_alpha`.
 5. Figures: `pred_vs_true_test.png` [08.3], two PCA plots [07.2], and `feature_importance.png`
    [07.3, 08.5].
 6. `plt.show()` if `show`, then closes all figures.
@@ -159,7 +165,7 @@ Load it with `torch.load(..., weights_only=False)`.
 | `latest_run_dir()` | run with the newest `checkpoint.pt`; raises `FileNotFoundError` if none |
 | `load_graphs(cfg)` | `(train_graphs: list, val_graph, test_graph, pmapping, bmapping, train_mean)`, scaled with `cfg.data.clip_z` [04.2, 04.8] |
 | `label_seasons(cfg)` | feature seasons whose batters are labeled in training (all train seasons, or just the last) |
-| `linear_baseline(cfg)` | `{"val", "test", "slope", "intercept"}`: OLS of next-season OBP on current OBP, fit on the same labeled batter-seasons as the GNN [11.2]. The reference a model must beat. |
+| `prediction_table(model, graph, bmapping, refs, cfg, season, device)` | DataFrame `ID`, `target`, `gnn`, `linear`, `ridge` for the graph's labeled batters; joins GNN predictions (node index → ID via `bmapping`) to `evaluation.reference_predictions` [12.4]. Raises `RuntimeError` if the two batter sets or targets differ. |
 | `build_model(cfg, graph, pmapping, bmapping)` | `SeasonOBPModel` sized from the mappings, `graph`'s pitcher/batter `x` widths, and `cfg.model` |
 | `baseline_mse(graph, mean)` | MSE of predicting `mean` for the graph's masked batters |
 
@@ -171,6 +177,8 @@ runs/<name>/
   checkpoint.pt        format + weights (best epoch with early stopping) + config + ID mappings + train mean
   history.json         train_loss[], val_loss[], val_baseline_mse, best_epoch, best_val_loss, epochs_run, n_train_labels
   metrics.json         written by test
+  predictions_val.csv  per-batter target + GNN / linear / ridge predictions (test)
+  predictions_test.csv same for the test season; compare uses it for the pooled bootstrap
   figures/
     loss_curves.png            (train)
     pred_vs_true_test.png      (test)
@@ -182,7 +190,7 @@ runs/<name>/
 Verified: `baseball-gnn pipeline` with the current `default.toml` (seed 42) stops early at epoch
 260, keeps epoch 210, and reports `val_mse` 0.00075 and `test_mse` 0.00074, against a mean baseline
 of 0.00102 and a linear reference of 0.00068. These numbers are identical to tuning run
-`clip-l2h16-s42` [10.6].
+`clip-l2h16-s42` [10.6], and to `default-s42` from the 5-seed run in [10.7].
 
 ## 09.8 `pipeline.compare(run_dirs=None)`
 
@@ -191,13 +199,19 @@ has a `metrics.json`). Raises `FileNotFoundError` if there are none.
 
 **Returns:** `(per_run, by_variant)` DataFrames.
 - `per_run`: `run`, `current_obp`, `per_pa_rates`, `seed`, `val_mse`, `val_baseline_mse`,
-  `test_mse`, `test_baseline_mse`, `test_mae`, `beats_baseline`, `test_linear_mse`, `beats_linear`
-  (blank for runs tested before the linear reference existed).
+  `test_mse`, `test_baseline_mse`, `test_mae`, `beats_baseline`, `test_linear_mse`, `beats_linear`,
+  `test_ridge_mse`, `beats_ridge` (blank for runs tested before those references existed).
 - `by_variant`: runs whose configs are identical except for `seed` are grouped. Columns: `name`
   (run name minus a trailing `-s<seed>`), `current_obp`, `per_pa_rates`, `seeds`, the mean and std of `val_mse` and `test_mse`,
   `test_baseline_mse`, `beats_baseline` (number of seeds that beat it), `test_linear_mse`,
-  `beats_linear`, and
-  `test_mse_vs_baseline` (mean test MSE / baseline; below 1 is better than predicting the mean).
+  `beats_linear`, `test_ridge_mse`, `beats_ridge` (seed counts),
+  `test_mse_vs_baseline` (mean test MSE / baseline; below 1 is better than predicting the mean),
+  and, from the pooled bootstrap over batters and seeds [12.5], `diff_vs_<ref>`, `<ref>_ci_low`,
+  `<ref>_ci_high`, `sig_beats_<ref>` for each reference, plus `boot_seeds` (how many of the group's
+  runs have a `predictions_test.csv` and were used; runs tested before it existed are skipped, and
+  all columns are NaN if none have it). Raises `RuntimeError` if the used runs were tested on different batters.
 
-CLI: `baseball-gnn compare [RUN ...] [--out file.csv]` prints both tables and, with `--out`, also
-writes `file.csv` and `file_by_variant.csv`.
+CLI: `baseball-gnn compare [RUN ...] [--out file.csv]` prints both tables (the variant table
+without the bootstrap columns), then one bootstrap line per variant:
+`name (K of N seeds)  linear: diff [low, high]  ridge: diff [low, high]`, marked `significant` when the
+upper bound is below 0. With `--out` it also writes `file.csv` and `file_by_variant.csv` (all columns).

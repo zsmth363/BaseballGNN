@@ -26,6 +26,7 @@ src/baseball_gnn/
   analysis.py         embedding PCA, permutation importance
   run_config.py       run settings loaded from configs/*.toml
   pipeline.py         train / test steps
+  evaluation.py       reference models (linear, ridge) and bootstrap significance test
   feature_analysis.py PCA / correlation of features vs target
   cli.py              the baseball-gnn command
 configs/              run configuration files (default.toml)
@@ -43,6 +44,7 @@ baseball-gnn train --name exp1 --epochs 300  # train only; any config value can 
 baseball-gnn test --run runs/exp1            # evaluate a run (default: latest)
 baseball-gnn pipeline --current-obp --per-pa-rates   # batter feature options
 baseball-gnn compare                         # compare tested runs against the baseline
+baseball-gnn pipeline --seeds 42 1 2 3 4 --name exp   # 5 seeds + bootstrap vs linear/ridge references
 baseball-gnn pipeline --hidden 32 --dropout 0.3 --patience 100   # any hyperparameter (see configs/default.toml)
 baseball-gnn feature-pca                     # PCA of batter features vs next-season OBP
 baseball-gnn fetch                           # re-download raw season stats

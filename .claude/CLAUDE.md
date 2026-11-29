@@ -28,6 +28,7 @@ Search a doc for its section number to jump straight there.
 | [09-cli-and-pipeline.md](docs/09-cli-and-pipeline.md) | `cli.py`, `run_config.py`, `pipeline.py`, `configs/`, run outputs |
 | [10-archive-and-status.md](docs/10-archive-and-status.md) | `archive/`, known caveats, current results, open work |
 | [11-feature-analysis.md](docs/11-feature-analysis.md) | `feature_analysis.py`: PCA of batter features vs next-season OBP, findings |
+| [12-evaluation.md](docs/12-evaluation.md) | `evaluation.py`: linear and ridge reference models, paired bootstrap |
 
 ## Repository layout
 
@@ -46,7 +47,8 @@ src/baseball_gnn/
   run_config.py       RunConfig dataclasses, TOML load/save
   pipeline.py         train / test steps used by the CLI
   feature_analysis.py PCA / correlation of batter features vs next-season OBP
-  cli.py, __main__.py `baseball-gnn` command (fetch, preprocess, train, test, pipeline, feature-pca)
+  evaluation.py       reference models (linear, ridge) and paired bootstrap significance test
+  cli.py, __main__.py `baseball-gnn` command (fetch, preprocess, train, test, pipeline, compare, feature-pca)
 configs/              run configuration TOML files (default.toml)
 archive/              early prototypes, not imported by anything
 docs/                 project write-up (milestone PDF)
@@ -122,9 +124,12 @@ value can be overridden with a flag (`--epochs`, `--lr`, `--seed`, `--num-layers
 and the table of settings with their defaults is in **[09.3]**. `train` writes
 a run to `runs/<name>/` (checkpoint, saved config, loss history and curve), with early stopping
 that keeps the best validation weights **[09.4]**. `test` loads
-a run (latest by default) and writes `metrics.json` (with mean and linear-regression baselines)
+a run (latest by default) and writes `metrics.json` (mean baseline plus linear and ridge references)
 plus the evaluation figures **[09.5]**.
-`compare` tabulates runs against the baseline and groups seeds of the same variant **[09.8]**.
+`--seeds 42 1 2 3 4` trains one run per seed. `test` also saves per-batter predictions
+(`predictions_{val,test}.csv`) next to the reference models' predictions. `compare` tabulates runs
+against the baseline and references, groups seeds of the same variant, and reports a pooled
+bootstrap interval for the difference **[09.8]**.
 Batter feature options (`[features]`: current-season OBP, per-PA rates; both on in
 `default.toml`) are in **[04.11]**. Run
 layout is in **[09.7]**.
@@ -138,11 +143,19 @@ five figures to `analysis/feature_pca/` **[11.7]**. Findings: plate discipline (
 time (PC1), and power (PC2) track next-season OBP. Current-season OBP (r 0.51) beats every model
 input. The 2020 short season distorts counting stats **[11.8]**.
 
+### Evaluation → [12]
+`evaluation.py` fits two non-graph references on the same labeled training batter-seasons: `linear`
+(current OBP only) and `ridge` (`RidgeCV` on all batter features) **[12.1–12.4]**. `paired_bootstrap`
+resamples test batters (and seeds) to give a 95% CI for model MSE − reference MSE **[12.5]**. A model
+counts as better only if the CI upper bound is below 0 **[12.7]**.
+
 ### Archive, caveats, status → [10]
 `archive/` holds the first prototypes (homogeneous GAT hit predictor, etc.) **[10.1]**. Known
 modeling caveats such as target-season edges in the graph **[10.2]**. Current result: with the default setup (all-season
 labels, small regularized GNN, early stopping) the model beats predicting the mean (test 0.69×)
-but only ties a one-variable linear regression on current OBP **[10.6]**. Earlier setups and the
+but only ties a one-variable linear regression on current OBP **[10.6]**. Over 5 seeds with bootstrap
+intervals it ties both linear and ridge; ridge is the stronger reference on validation, and 84 test
+batters make intervals ≈ ±0.00012 **[10.7]**. Earlier setups and the
 feature experiment are in **[10.3]**, **[10.5]**.
 
 ## Common commands
@@ -156,6 +169,7 @@ baseball-gnn train --config runs/exp1/config.toml --name exp1-repeat
 baseball-gnn feature-pca                  # PCA of batter features vs target -> analysis/feature_pca/
 baseball-gnn pipeline --current-obp --per-pa-rates --name both-s42   # feature options
 baseball-gnn compare                      # all tested runs vs the baseline, grouped by variant
+baseball-gnn pipeline --seeds 42 1 2 3 4 --name X   # one run per seed + pooled bootstrap vs references
 baseball-gnn pipeline --num-layers 1 --hidden 32 --dropout 0.3 --name try1   # hyperparameters
 baseball-gnn fetch                        # re-download season stats (slow)
 ```
