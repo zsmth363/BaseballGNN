@@ -5,15 +5,16 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import torch
 
 from baseball_gnn.analysis import feature_embd_analysis, get_batter_feature_names, permutation_importance
 from baseball_gnn.data.hetero_dataset import load_all_data, scale_graphs
-from baseball_gnn.feature_analysis import build_feature_target_table
+from baseball_gnn.evaluation import REFERENCES, fit_reference_models, paired_bootstrap, reference_predictions
 from baseball_gnn.models import SeasonOBPModel
 from baseball_gnn.paths import GNN_DATA_DIR, RUNS_DIR
 from baseball_gnn.run_config import RunConfig, to_toml
-from baseball_gnn.training import eval_epoch, get_batter_predictions, set_seed, train_one_epoch
+from baseball_gnn.training import eval_epoch, set_seed, train_one_epoch
 from baseball_gnn.visualization import plot_feature_importance, plot_loss_curves, plot_pred_vs_true
 
 CHECKPOINT = "checkpoint.pt"
@@ -79,23 +80,26 @@ def label_seasons(cfg):
     return list(d.train_seasons) if d.label_all_train_seasons else [d.train_seasons[-1]]
 
 
-def linear_baseline(cfg):
+def prediction_table(model, graph, bmapping, refs, cfg, season, device):
     """
-    Reference model: ordinary least squares of next-season OBP on current-season OBP, fit on the
-    same labeled training batter-seasons the GNN uses.
+    Per-batter predictions for one evaluation season: the GNN plus the reference models.
 
     Returns:
-        {"val": mse, "test": mse, "slope": float, "intercept": float}
+        DataFrame with columns ID, target, gnn, linear, ridge, one row per labeled batter.
     """
-    from sklearn.linear_model import LinearRegression
-
-    _, y, meta = build_feature_target_table(label_seasons(cfg))
-    lr = LinearRegression().fit(meta[["current_obp"]], y)
-    out = {"slope": float(lr.coef_[0]), "intercept": float(lr.intercept_)}
-    for split, season in (("val", cfg.data.val_season), ("test", cfg.data.test_season)):
-        _, ys, ms = build_feature_target_table([season])
-        out[split] = float(((lr.predict(ms[["current_obp"]]) - ys) ** 2).mean())
-    return out
+    model.eval()
+    with torch.no_grad():
+        pred = model.predict_batter_OBP(model(graph.to(device))).cpu().numpy()
+    mask = graph["batter"].mask.cpu().numpy().astype(bool)
+    idx_to_id = {v: k for k, v in bmapping.items()}
+    gnn = pd.DataFrame({"ID": [idx_to_id[i] for i in np.flatnonzero(mask)],
+                        "target_graph": graph["batter"].y.cpu().numpy()[mask], "gnn": pred[mask]})
+    ref = reference_predictions(refs, season, cfg.features)
+    table = gnn.merge(ref, on="ID", how="inner")
+    if len(table) != len(gnn) or len(table) != len(ref) or not np.allclose(table["target"], table["target_graph"]):
+        raise RuntimeError(f"Graph batters and reference batters differ for season {season} "
+                           f"({len(gnn)} graph, {len(ref)} reference, {len(table)} matched)")
+    return table.drop(columns="target_graph")[["ID", "target", "gnn", *REFERENCES]]
 
 
 def baseline_mse(graph, mean):
@@ -185,11 +189,17 @@ def test(run_dir=None, show=False):
     model = build_model(cfg, test_graph, pmapping, bmapping).to(device)
     model.load_state_dict(ckpt["model_state"])
 
-    val_loss, _, _ = eval_epoch(model, val_graph, device)
-    pred, true = get_batter_predictions(model, test_graph, device)
-    test_mse = float(((pred - true) ** 2).mean())
+    refs = fit_reference_models(label_seasons(cfg), cfg.features, clip_z=cfg.data.clip_z)
+    tables = {}
+    for split, graph, season in (("val", val_graph, cfg.data.val_season), ("test", test_graph, cfg.data.test_season)):
+        tables[split] = prediction_table(model, graph, bmapping, refs, cfg, season, device)
+        tables[split].to_csv(run_dir / f"predictions_{split}.csv", index=False)
+
+    t = tables["test"]
+    true, pred = t["target"].to_numpy(), t["gnn"].to_numpy()
+    se = {k: (t[k].to_numpy() - true) ** 2 for k in ("gnn", *REFERENCES)}
+    test_mse = float(se["gnn"].mean())
     test_baseline = float(((true - ckpt["train_mean"]) ** 2).mean())
-    linear = linear_baseline(cfg)
     metrics = {
         "test_season": cfg.data.test_season,
         "target_season": str(int(cfg.data.test_season) + 1),
@@ -198,12 +208,20 @@ def test(run_dir=None, show=False):
         "test_mae": float(np.abs(pred - true).mean()),
         "test_baseline_mse": test_baseline,
         "beats_baseline": test_mse < test_baseline,
-        "test_linear_mse": linear["test"],
-        "beats_linear": test_mse < linear["test"],
-        "val_mse": float(val_loss),
-        "val_baseline_mse": baseline_mse(val_graph, ckpt["train_mean"]),
-        "val_linear_mse": linear["val"],
     }
+    for ref in REFERENCES:
+        boot = paired_bootstrap(se["gnn"], se[ref])
+        metrics |= {f"test_{ref}_mse": float(se[ref].mean()),
+                    f"beats_{ref}": test_mse < float(se[ref].mean()),
+                    f"diff_vs_{ref}": boot["diff"],
+                    f"diff_vs_{ref}_ci": [boot["ci_low"], boot["ci_high"]],
+                    f"sig_beats_{ref}": boot["ci_high"] < 0}
+    v = tables["val"]
+    metrics |= {"val_mse": float(((v["gnn"] - v["target"]) ** 2).mean()),
+                "val_baseline_mse": baseline_mse(val_graph, ckpt["train_mean"])}
+    for ref in REFERENCES:
+        metrics[f"val_{ref}_mse"] = float(((v[ref] - v["target"]) ** 2).mean())
+    metrics["ridge_alpha"] = float(refs["ridge"].alpha_)
     (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
 
     fig_dir = run_dir / "figures"
@@ -217,6 +235,8 @@ def test(run_dir=None, show=False):
                             path=fig_dir / "feature_importance.png")
 
     for k, v in metrics.items():
+        if isinstance(v, list):
+            v = "[" + ", ".join(f"{x:+.5f}" for x in v) + "]"
         print(f"  {k}: {v:.5f}" if isinstance(v, float) else f"  {k}: {v}")
     print(f"Saved metrics and figures to {run_dir}")
     if show:
@@ -235,7 +255,9 @@ def compare(run_dirs=None):
     Returns:
         (per_run, by_variant) DataFrames. `per_run` has one row per run. `by_variant` groups runs
         whose configs differ only in seed and reports the mean and std of each metric plus how many
-        seeds beat the baseline.
+        seeds beat the baseline. For variants whose runs saved predictions_test.csv, it also runs a
+        paired bootstrap over batters and seeds against each reference model (diff_vs_<ref>,
+        <ref>_ci_low/high, sig_beats_<ref> = upper bound below 0).
     """
     import re
 
@@ -262,6 +284,8 @@ def compare(run_dirs=None):
             "test_mse": m["test_mse"], "test_baseline_mse": m["test_baseline_mse"],
             "test_mae": m["test_mae"], "beats_baseline": m["beats_baseline"],
             "test_linear_mse": m.get("test_linear_mse"), "beats_linear": m.get("beats_linear"),
+            "test_ridge_mse": m.get("test_ridge_mse"), "beats_ridge": m.get("beats_ridge"),
+            "run_dir": str(d),
         })
     per_run = pd.DataFrame(rows)
 
@@ -273,8 +297,40 @@ def compare(run_dirs=None):
                        test_baseline_mse=("test_baseline_mse", "first"),
                        beats_baseline=("beats_baseline", "sum"),
                        test_linear_mse=("test_linear_mse", "first"),
-                       beats_linear=("beats_linear", "sum")).reset_index(drop=True)
+                       beats_linear=("beats_linear", "sum"),
+                       test_ridge_mse=("test_ridge_mse", "first"),
+                       beats_ridge=("beats_ridge", "sum")).reset_index(drop=True)
     by_variant["test_mse_vs_baseline"] = by_variant["test_mse"] / by_variant["test_baseline_mse"]
     # Runs tested before the linear baseline existed have no value: show blank, not 0
-    by_variant["beats_linear"] = by_variant["beats_linear"].where(by_variant["test_linear_mse"].notna())
-    return per_run.drop(columns=["variant", "name"]), by_variant
+    for ref in REFERENCES:
+        by_variant[f"beats_{ref}"] = by_variant[f"beats_{ref}"].where(by_variant[f"test_{ref}_mse"].notna())
+
+    boot_rows = [_pooled_bootstrap([Path(d) for d in grp["run_dir"]]) for _, grp in g]
+    by_variant = pd.concat([by_variant, pd.DataFrame(boot_rows)], axis=1)
+    return per_run.drop(columns=["variant", "name", "run_dir"]), by_variant
+
+
+def _pooled_bootstrap(run_dirs):
+    """
+    Paired bootstrap of one variant's seeds vs each reference, over the runs that saved
+    predictions_test.csv (runs tested before it existed are skipped; boot_seeds says how many were used).
+    """
+    import pandas as pd
+
+    paths = [d / "predictions_test.csv" for d in run_dirs if (d / "predictions_test.csv").exists()]
+    out = {"boot_seeds": len(paths)}
+    if not paths:
+        for ref in REFERENCES:
+            out |= {f"diff_vs_{ref}": np.nan, f"{ref}_ci_low": np.nan, f"{ref}_ci_high": np.nan,
+                    f"sig_beats_{ref}": np.nan}
+        return out
+    tables = [pd.read_csv(p).sort_values("ID").reset_index(drop=True) for p in paths]
+    if any(not t["ID"].equals(tables[0]["ID"]) for t in tables):
+        raise RuntimeError(f"Runs {', '.join(p.parent.name for p in paths)} were tested on different batters")
+    base = tables[0]
+    gnn_err = np.stack([(t["gnn"] - t["target"]).to_numpy() ** 2 for t in tables])
+    for ref in REFERENCES:
+        b = paired_bootstrap(gnn_err, (base[ref] - base["target"]).to_numpy() ** 2)
+        out |= {f"diff_vs_{ref}": b["diff"], f"{ref}_ci_low": b["ci_low"], f"{ref}_ci_high": b["ci_high"],
+                f"sig_beats_{ref}": b["ci_high"] < 0}
+    return out

@@ -7,6 +7,7 @@
 - 10.4 Open work / ideas
 - 10.5 Batter feature experiment (current OBP, per-PA rates)
 - 10.6 Model setup experiment (regularization, early stopping, all-season labels)
+- 10.7 Evaluation harness: 5 seeds, ridge reference, bootstrap intervals
 
 ---
 
@@ -63,9 +64,15 @@ highly, which suggests noise rather than real signal.
   O-Swing%), value (wOBA, wRAA, WPA/LI), and power (ISO, HR/FB) carry the signal.
 - ~~Add current-season OBP and per-PA rates~~ Done as config options [04.11]. They help, but not enough [10.5].
 - ~~Fix the model and training setup~~ Done [10.6]. The GNN now beats the mean baseline and ties
-  the linear reference. Next: beat the linear reference. Ideas: a residual/skip connection from
-  current OBP, tuning the MLP variant (it was still improving at 1000 epochs), and a proper
-  hyperparameter search with more seeds.
+  the linear reference.
+- ~~Evaluation harness (more seeds, ridge reference, bootstrap)~~ Done [10.7, 12].
+- **Plan to beat the references**, one branch each: (1) `residual-obp`: prediction = a + b·current
+  OBP + GNN correction, initialized at the linear fit; (2) `edge-season`: build graphs from season
+  *s* edges so no target-season information leaks [10.2]; (3) `pa-weighting`: weight the loss by
+  next-season PA. Success = pooled CI upper bound below 0 vs. both references, with season-*s* edges.
+- Evaluate on more than one test season (rolling origin) to narrow the intervals. 84 test batters
+  give ±0.00012 [10.7].
+- Tune the MLP variant (it was still improving at 1000 epochs).
 - ~~Label every training season~~ Done (`data.label_all_train_seasons`).
 - Use season *s* edges (or none) to remove target-season information.
 - ~~Regularization, early stopping, scaler fit on present rows~~ Done [10.6].
@@ -133,3 +140,30 @@ mean differs). The linear reference is 0.00068 and 0.00061 respectively.
   single-season ones: last-season test MSE went from 0.0195 to 0.00097, and legacy validation from 0.25 to 0.0029.
 - **Status:** the GNN beats predicting the mean (0.69×), but only **ties** the one-variable linear
   reference (0.00071 vs. 0.00068). It doesn't yet extract value beyond current-season OBP.
+
+## 10.7 Evaluation harness: 5 seeds, ridge reference, bootstrap intervals
+
+Run 2026-11-29 on the `eval-harness` branch: `baseball-gnn pipeline --seeds 42 1 2 3 4 --name default`
+with the default config. Runs are `runs/default-s*`. The new module and metrics are in [12].
+
+| Model | Val MSE | Test MSE | Test vs. mean baseline (0.00102) |
+|---|---|---|---|
+| GNN default (5 seeds, mean ± std) | 0.00072 ± 0.00008 | 0.00069 ± 0.00005 | 0.67× |
+| linear (current OBP only) | 0.00074 | 0.00068 | 0.66× |
+| ridge (all batter features, alpha ≈ 204) | **0.00058** | 0.00068 | 0.66× |
+
+Pooled paired bootstrap over 84 test batters × 5 seeds (GNN MSE − reference MSE, 95% CI):
+
+| Reference | Diff | CI | Significant? |
+|---|---|---|---|
+| linear | +0.00001 | [−0.00010, +0.00014] | no |
+| ridge | +0.00001 | [−0.00011, +0.00014] | no |
+
+- Seed 42 reproduces `clip-l2h16-s42` [10.6] exactly. 3 of 5 seeds beat each reference on the point
+  estimate, but the pooled difference is zero within noise. **The GNN ties both references.**
+- **Ridge is the reference to beat.** On validation it is clearly the best model (0.00058, vs.
+  0.00072 for the GNN). On test it only ties linear. Validation and test (one season each) disagree
+  by more than the model differences, which is another sign the single test season is noisy.
+- **The test set is small.** With 84 batters, the interval half-width is ≈ 0.00012 (≈ 17% of MSE).
+  To be significantly better, a model needs a test MSE near 0.00056. Evaluating over several test
+  seasons would narrow this.

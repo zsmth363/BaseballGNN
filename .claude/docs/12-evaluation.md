@@ -1,0 +1,97 @@
+# 12 — Evaluation: reference models and significance tests
+
+## Index
+- 12.1 Purpose
+- 12.2 `reference_table(seasons, features=None, path=GNN_DATA_DIR)`
+- 12.3 `fit_reference_models(train_seasons, features=None, clip_z=0.0, path=GNN_DATA_DIR)`
+- 12.4 `reference_predictions(refs, season, features=None, path=GNN_DATA_DIR)`
+- 12.5 `paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0)`
+- 12.6 How the pipeline uses it
+- 12.7 Reading the results
+
+---
+
+## 12.1 Purpose
+
+`src/baseball_gnn/evaluation.py` answers "is the GNN actually better than a simple model?". It has
+two non-graph **reference models**, both fit on the same labeled training batter-seasons as the GNN
+(`pipeline.label_seasons(cfg)` [09.6]):
+
+| Name | Model | Inputs |
+|---|---|---|
+| `linear` | `LinearRegression` | current-season OBP only |
+| `ridge` | `RidgeCV(alphas=RIDGE_ALPHAS)` (`np.logspace(-3, 4, 30)`, leave-one-out CV picks alpha) | every batter input feature the run uses, built with `batter_feature_frame(df, cfg.features)` [04.11], standardized on the training rows and clipped to `±clip_z` like the GNN inputs [04.8] |
+
+If the GNN beats `linear` but not `ridge`, the gain comes from the batter features, not the graph.
+The module also has a **paired bootstrap** [12.5], which shows whether a difference is bigger than
+what the choice of test batters (and seeds) could produce by chance.
+
+`REFERENCES = ("linear", "ridge")` is the order used in every metric and table.
+
+## 12.2 `reference_table(seasons, features=None, path=GNN_DATA_DIR)`
+
+Pairs each batter's season-*s* row with their season-*s+1* OBP (inner join on `ID`, so only
+batters present in both seasons). This is the same set of batters as the graph mask [04.5].
+
+**Args:** `seasons`: feature seasons (str or int). `features`: a `FeatureConfig`-like object.
+`path`: directory of preprocessed batting CSVs.
+
+**Returns:** DataFrame with columns `ID`, `season`, `current_obp`, one column per batter feature
+prefixed `f:` (e.g. `f:BB/PA`), and `target`. The prefixed feature names are in
+`.attrs["feature_columns"]`.
+
+## 12.3 `fit_reference_models(train_seasons, features=None, clip_z=0.0, path=GNN_DATA_DIR)`
+
+Fits both references on `reference_table(train_seasons, features)`.
+
+**Returns:** dict with `linear` (fitted `LinearRegression`), `ridge` (fitted `RidgeCV`; chosen alpha
+in `.alpha_`), `scaler` (`StandardScaler` for the ridge inputs), `clip_z`, `feature_columns`.
+
+## 12.4 `reference_predictions(refs, season, features=None, path=GNN_DATA_DIR)`
+
+**Returns:** DataFrame `ID`, `target`, `linear`, `ridge` for every batter in `season` with a
+target in `season + 1`.
+
+## 12.5 `paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0)`
+
+Bootstrap confidence interval for `mean(model squared error) - mean(reference squared error)`.
+
+**Args:**
+- `model_err`: squared errors, shape `[n_batters]` for one run, or `[n_seeds, n_batters]` for
+  several seeds of one variant (rows in the same batter order).
+- `ref_err`: reference squared errors, shape `[n_batters]`. The references are deterministic, so
+  they have no seed axis.
+- `n_boot`, `ci`: replicates and confidence level. `seed`: RNG seed, so reports repeat exactly.
+
+Each replicate resamples batters with replacement and, for 2-D input, seeds with replacement. The
+same batters are used for model and reference, so the comparison is **paired**. Resampling seeds
+puts training randomness into the interval too.
+
+**Returns:** `{"diff", "ci_low", "ci_high", "p_better"}`. `diff` is the observed mean difference;
+negative = model better. `p_better` is the share of replicates with `diff < 0`.
+
+## 12.6 How the pipeline uses it
+
+- `pipeline.test` [09.5] fits the references, builds a per-batter table for val and test with
+  `pipeline.prediction_table` [09.6] (GNN plus references, joined on `ID`; it raises `RuntimeError`
+  if the graph's batters and the reference batters differ), saves `predictions_{val,test}.csv`,
+  and runs a **single-run** bootstrap for each reference.
+- `pipeline.compare` [09.8] groups seeds of one variant, stacks their `predictions_test.csv`
+  squared errors into `[n_seeds, n_batters]`, and runs the **pooled** bootstrap. Runs without
+  `predictions_test.csv` (tested before this module existed) are left out of the bootstrap
+  (`boot_seeds` counts the ones used); re-run `baseball-gnn test --run runs/<name>` to add them.
+  Grouping is by config, so runs with the same settings but different names (e.g. `clip-l2h16-*`
+  and `default-*`) share a group.
+- `baseball-gnn pipeline --seeds 42 1 2 3 4 --name X` trains and tests `X-s42` … `X-s4`, then prints
+  `compare` for them [09.2].
+
+## 12.7 Reading the results
+
+- **A model "beats" a reference only if the pooled CI upper bound is below 0** (`sig_beats_<ref>`).
+  `beats_<ref>` (point estimate lower) and the per-seed count are shown, but they don't count as
+  evidence on their own.
+- The test season has **84 batters**, so the 95% interval is about ±0.00012 wide. That is about 17% of
+  the reference MSE (0.00068), so a model needs roughly 0.00056 to beat the references significantly.
+  See [10.7].
+- Ridge is the stronger reference on validation (0.00058 vs. 0.00074 for linear), though they tie on
+  test (0.00068 each). Compare against both.

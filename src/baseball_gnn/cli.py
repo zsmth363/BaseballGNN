@@ -20,6 +20,8 @@ def _add_config_args(p):
     """Options shared by train and pipeline: a config file plus per-value overrides."""
     p.add_argument("--config", type=Path, help="TOML config file (default: configs/default.toml)")
     p.add_argument("--name", help="run directory name under runs/ (default: timestamp)")
+    p.add_argument("--seeds", type=int, nargs="+", metavar="SEED",
+                   help="run once per seed, as runs/<name>-s<seed>/ (overrides --seed)")
     g = p.add_argument_group("config overrides")
     g.add_argument("--seed", type=int)
     g.add_argument("--epochs", type=int)
@@ -84,9 +86,26 @@ def cmd_preprocess(args):
     main()
 
 
+def _seed_runs(args):
+    """(config, run name) pairs: one per --seeds value, or just the single configured run."""
+    cfg = _build_config(args)
+    if not args.seeds:
+        return [(cfg, args.name)]
+    import copy
+    from datetime import datetime
+    name = args.name or datetime.now().strftime("%Y%m%d-%H%M%S")
+    runs = []
+    for seed in args.seeds:
+        c = copy.deepcopy(cfg)
+        c.seed = seed
+        runs.append((c, f"{name}-s{seed}"))
+    return runs
+
+
 def cmd_train(args):
     from baseball_gnn.pipeline import train
-    train(_build_config(args), run_name=args.name)
+    for cfg, name in _seed_runs(args):
+        train(cfg, run_name=name)
 
 
 def cmd_test(args):
@@ -96,12 +115,16 @@ def cmd_test(args):
 
 def cmd_pipeline(args):
     from baseball_gnn.pipeline import test, train
-    cfg = _build_config(args)
+    runs = _seed_runs(args)
     if args.with_data:
         cmd_fetch(args)
         cmd_preprocess(args)
-    run_dir = train(cfg, run_name=args.name)
-    test(run_dir, show=args.show)
+    run_dirs = []
+    for cfg, name in runs:
+        run_dirs.append(train(cfg, run_name=name))
+        test(run_dirs[-1], show=args.show)
+    if len(run_dirs) > 1:
+        cmd_compare(argparse.Namespace(runs=run_dirs, out=None))
 
 
 def cmd_compare(args):
@@ -112,8 +135,23 @@ def cmd_compare(args):
         print("Per run:")
         print(per_run.to_string(index=False))
         print()
-        print("By variant (runs that differ only in seed are grouped; beats_baseline = seeds that beat it):")
-        print(by_variant.to_string(index=False))
+        print("By variant (runs that differ only in seed are grouped; beats_* = seeds that beat it):")
+        print(by_variant.drop(columns=[c for c in by_variant.columns
+                                       if "_ci_" in c or c.startswith("diff_vs") or c == "boot_seeds"])
+              .to_string(index=False))
+        print()
+        print("Paired bootstrap vs references, pooled over each variant's seeds "
+              "(diff = model MSE - reference MSE; negative = model better):")
+        for _, r in by_variant.iterrows():
+            parts = []
+            for ref in ("linear", "ridge"):
+                if pd.isna(r[f"diff_vs_{ref}"]):
+                    parts.append(f"{ref}: n/a (no predictions_test.csv; re-test)")
+                else:
+                    mark = "  significant" if r[f"sig_beats_{ref}"] else ""
+                    parts.append(f"{ref}: {r[f'diff_vs_{ref}']:+.5f} "
+                                 f"[{r[f'{ref}_ci_low']:+.5f}, {r[f'{ref}_ci_high']:+.5f}]{mark}")
+            print(f"  {r['name']} ({r['boot_seeds']} of {r['seeds']} seeds)  " + "   ".join(parts))
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         per_run.to_csv(args.out, index=False)
