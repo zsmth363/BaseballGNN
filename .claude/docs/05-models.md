@@ -30,26 +30,34 @@ handling and in the prediction head.
 ## 05.2 `SeasonOBPModel`
 
 ```python
-SeasonOBPModel(num_pitchers, num_batters, pitcher_in, batter_in, embed_dim=16, hidden=64)
+SeasonOBPModel(num_pitchers, num_batters, pitcher_in, batter_in,
+               embed_dim=16, hidden=64, num_layers=2, dropout=0.0)
 ```
 
 | Arg | Type | Meaning |
 |---|---|---|
 | `num_pitchers` | int | `len(pmapping)` |
 | `num_batters` | int | `len(bmapping)` |
-| `pitcher_in` | int | `PITCHING_DIM` (76) |
-| `batter_in` | int | `BATTING_DIM` (89) |
-| `embed_dim` | int | size of the learned per-player embedding |
-| `hidden` | int | GNN hidden width |
+| `pitcher_in` | int | pitcher feature width (76) |
+| `batter_in` | int | batter feature width (89, or 90 with current OBP); `build_model` reads it from the graph |
+| `embed_dim` | int | size of the learned per-player embedding; **0 disables embeddings** |
+| `hidden` | int | conv and MLP width |
+| `num_layers` | int | number of `HeteroConv` layers; **0 = no message passing** (an MLP on batter features) |
+| `dropout` | float | applied after each conv layer (and to the MLP input when `num_layers=0`) |
 
 **Layers**
-- `pitcher_emb: Embedding(num_pitchers, embed_dim)`, `batter_emb: Embedding(num_batters, embed_dim)`
-- `conv1`: `SAGEConv((pitcher_in+embed_dim, batter_in+embed_dim) → hidden)` and its reverse, `aggr="mean"`
-- `conv2`: `SAGEConv((hidden, hidden) → hidden)` both directions, `aggr="mean"`
-- `batter_mlp`: `Linear(hidden, hidden) → ReLU → Linear(hidden, 1)`
+- `pitcher_emb`, `batter_emb`: `Embedding(N, embed_dim)` (only if `embed_dim > 0`)
+- `conv1 … conv{num_layers}`: `HeteroConv` with `SAGEConv` in both edge directions, `aggr="mean"`.
+  The first layer takes `(pitcher_in+embed_dim, batter_in+embed_dim)` and later ones take `hidden`.
+- `batter_mlp`: `Linear(d, hidden) → ReLU → Linear(hidden, 1)`, where `d = hidden`, or
+  `batter_in+embed_dim` when `num_layers=0`
 
-**`forward(data)`**: concatenates each node's stats with its embedding (looked up by node index
-`0..N-1`, so node indices must be the global mapping), runs both conv layers, and returns `x_dict`.
+Parameter names match the original two-layer model, so its checkpoints load with the defaults
+(`num_layers=2`, `dropout=0`).
+
+**`forward(data)`**: concatenates each node's stats with its embedding (if enabled; looked up by
+node index `0..N-1`, so node indices must be the global mapping), then runs the conv layers, each
+followed by ReLU and dropout. Returns `x_dict`.
 
 **`predict_batter_OBP(x_dict)`**: returns `Tensor[num_batters]`, a prediction for **every** batter
 node. Callers apply `batter.mask`.

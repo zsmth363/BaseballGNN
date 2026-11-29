@@ -25,7 +25,14 @@ def _add_config_args(p):
     g.add_argument("--epochs", type=int)
     g.add_argument("--lr", type=float)
     g.add_argument("--hidden", type=int)
-    g.add_argument("--embed-dim", type=int)
+    g.add_argument("--embed-dim", type=int, help="0 disables per-player embeddings")
+    g.add_argument("--num-layers", type=int, help="graph conv layers; 0 = MLP on batter features")
+    g.add_argument("--dropout", type=float)
+    g.add_argument("--weight-decay", type=float)
+    g.add_argument("--patience", type=int, help="early-stopping patience in epochs; 0 = off")
+    g.add_argument("--clip-z", type=float, help="clip standardized features to +/- this; 0 = off")
+    g.add_argument("--all-seasons", action=argparse.BooleanOptionalAction, default=None,
+                   help="label every training season (one graph per season)")
     g.add_argument("--device", choices=["auto", "cpu", "cuda"])
     g.add_argument("--train-seasons", nargs="+", metavar="YEAR")
     g.add_argument("--val-season")
@@ -45,6 +52,12 @@ def _build_config(args):
         ("training", "device"): args.device,
         ("model", "hidden"): args.hidden,
         ("model", "embed_dim"): args.embed_dim,
+        ("model", "num_layers"): args.num_layers,
+        ("model", "dropout"): args.dropout,
+        ("training", "weight_decay"): args.weight_decay,
+        ("training", "patience"): args.patience,
+        ("data", "label_all_train_seasons"): args.all_seasons,
+        ("data", "clip_z"): args.clip_z,
         ("data", "train_seasons"): args.train_seasons,
         ("data", "val_season"): args.val_season,
         ("data", "test_season"): args.test_season,
@@ -166,7 +179,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         args.func(args)
-    except (FileExistsError, FileNotFoundError) as e:
+    except (FileExistsError, FileNotFoundError, RuntimeError) as e:
         parser.exit(1, f"error: {e}\n")
 
 

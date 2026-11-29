@@ -2,7 +2,7 @@
 
 ## Index
 - 08.1 Palette, style, and conventions
-- 08.2 `plot_loss_curves(train_losses, val_losses, baseline_mse=None, path=None)`
+- 08.2 `plot_loss_curves(train_losses, val_losses, baseline_mse=None, best_epoch=None, path=None)`
 - 08.3 `plot_pred_vs_true(y_true, y_pred, baseline_mse=None, title=..., path=None)`
 - 08.4 `plot_pca(points_2d, values, title, xlabel="PC1", ylabel="PC2", colorbar_label="Next-season OBP", path=None)`
 - 08.5 `plot_feature_importance(importances, feature_names, top_n=20, path=None)`
@@ -41,12 +41,13 @@ frameless legends, and Segoe UI (falling back to DejaVu Sans).
 Rules: use blue then orange in that fixed order for series, never a rainbow colormap, and give
 every multi-series chart a legend plus direct labels.
 
-## 08.2 `plot_loss_curves(train_losses, val_losses, baseline_mse=None, path=None)`
+## 08.2 `plot_loss_curves(train_losses, val_losses, baseline_mse=None, best_epoch=None, path=None)`
 
 | Arg | Type | Meaning |
 |---|---|---|
 | `train_losses`, `val_losses` | sequence of float, same length | one value per epoch |
 | `baseline_mse` | float or None | drawn as a dashed horizontal reference |
+| `best_epoch` | int or None | 1-based epoch kept by early stopping, drawn as a dotted vertical line |
 
 Log-scale y axis. Each line's end is labeled `"<name> <final loss>"`, and the x-limit is padded
 15% to make room for those labels.

@@ -20,12 +20,13 @@ GPU runs may still vary slightly because some CUDA scatter ops are nondeterminis
 | Arg | Type | Meaning |
 |---|---|---|
 | `model` | `SeasonOBPModel` (any model with `predict_batter_OBP`) | |
-| `data` | `HeteroData` | training graph |
+| `data` | `HeteroData` or `list[HeteroData]` | training graph(s), e.g. one per season [04.2] |
 | `optimizer` | `torch.optim.Optimizer` | |
 | `device` | `torch.device` or str | |
 
-Runs one full-batch step: `model.train()`, forward, `predict_batter_OBP`, then
-`F.mse_loss(pred[mask==1], y[mask==1])`, backward, step.
+Runs one full-batch step: `model.train()`, then a forward pass on each graph. Masked predictions
+and targets from all graphs are concatenated into one `F.mse_loss`, so every labeled batter-season
+counts equally. Then backward and step.
 
 **Returns:** `float` (training MSE). **Side effect:** moves `data` to `device` (PyG `.to` is in place).
 
@@ -46,5 +47,5 @@ masked batters. Note the order: predictions first.
 ## 06.5 Assumptions
 
 - Full-batch training: there are no mini-batches or neighbor sampling, and the whole graph fits in memory.
-- No early stopping. `pipeline.train` runs a fixed number of epochs and checkpoints only the final weights [09.4].
+- Early stopping and best-weight restoring live in `pipeline.train` [09.4], not here.
 - The loss is plain MSE on OBP in its natural scale (around 0.25–0.45).

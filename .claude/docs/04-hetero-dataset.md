@@ -8,7 +8,7 @@
 - 04.5 `load_batter_features(files, target_files, path, mapping, features=None)`
 - 04.6 `load_pitcher_features(files, path, mapping, feature_dim)`
 - 04.7 `load_edges(files, path, pmapping, bmapping)`, `build_global_mappings(all_files, path)`, `load_node_features_aligned(...)`
-- 04.8 `scale_graph_features(train_graph, val_graph, test_graph)`
+- 04.8 `scale_graphs(train_graphs, eval_graphs, clip_z=0.0)`
 - 04.9 Input file formats (`data/gnn_data_long/`)
 - 04.10 Sizes with the default split
 - 04.11 Batter feature options: `batter_feature_frame`, `batter_feature_names`
@@ -33,7 +33,7 @@ Every graph is a `torch_geometric.data.HeteroData`:
 Node count is **global** across all loaded seasons (see 04.7 mappings). Every graph has the same
 node set and index, and players missing from a season are zero-filled and masked out.
 
-## 04.2 `load_all_data(path, train_seasons, val_season, test_season, features=None)`
+## 04.2 `load_all_data(path, train_seasons, val_season, test_season, features=None, label_all_seasons=False)`
 
 Main entry point.
 
@@ -44,9 +44,11 @@ Main entry point.
 | `val_season` | `str` | e.g. `"2022"` |
 | `test_season` | `str` | e.g. `"2023"` |
 | `features` | `FeatureConfig` or None | batter feature options [04.11]; passed down to every season graph |
+| `label_all_seasons` | bool | True: one graph per training season via 04.4, so every season's batters are labeled. False (legacy): a single graph from 04.3 |
 
-**Returns:** `(train_graph, val_graph, test_graph, pmapping, bmapping)`
-- graphs: `HeteroData` (train from 04.3, val/test from 04.4)
+**Returns:** `(train_graphs, val_graph, test_graph, pmapping, bmapping)`
+- `train_graphs`: `list[HeteroData]`, either one per training season (04.4) or a single 04.3 graph
+- `val_graph`, `test_graph`: `HeteroData` from 04.4
 - `pmapping` / `bmapping`: `dict[int MLBAM ID -> int node index]`
 
 The seasons used for ID mappings include `test_season + 1`, so test-season targets can be found.
@@ -118,13 +120,20 @@ indexed from 0.
 **`load_node_features_aligned(files, path, mapping, feature_dim)`**: generic version of 04.6 that
 prints a warning if a CSV has NaNs. **Unused.**
 
-## 04.8 `scale_graph_features(train_graph, val_graph, test_graph)`
+## 04.8 `scale_graphs(train_graphs, eval_graphs, clip_z=0.0)`
 
-Fits one `sklearn.preprocessing.StandardScaler` per node type on **all rows** of the train graph's
-`x`, zero-filled absent players included. It transforms all three graphs in place (assigning new
-tensors).
+Fits one `sklearn.preprocessing.StandardScaler` per node type on the rows of players **present**
+that season (non-zero rows) across all `train_graphs`. It transforms every graph in both lists in
+place. If `clip_z > 0`, scaled values are clipped to ±`clip_z` (config `data.clip_z`, 5 by default).
+Absent players' rows are then set back to 0 (the training mean). Targets are not scaled.
 
-**Returns:** `(train_graph, val_graph, test_graph, p_scaler, b_scaler)`. Targets are not scaled.
+Why clip: fit on present players from a single season, near-constant features blow up on other
+seasons. `Rep/PA` reached |z| = 32 on 2022 when fit on 2021 alone [10.6].
+
+**Returns:** `{"pitcher": StandardScaler, "batter": StandardScaler}`.
+
+This replaced `scale_graph_features`, which fit on all rows including zero-filled absent players.
+Because the model inputs changed, checkpoints from before the change are refused by `test` [09.5].
 
 ## 04.9 Input file formats (`data/gnn_data_long/`, 33 files for 2015–2025)
 

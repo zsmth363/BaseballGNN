@@ -47,14 +47,16 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 | `--config PATH` | TOML file to load (default `configs/default.toml`) |
 | `--name NAME` | run directory name under `runs/` (default: timestamp `YYYYMMDD-HHMMSS`) |
 | `--seed` | `seed` |
-| `--epochs`, `--lr`, `--device {auto,cpu,cuda}` | `training.*` |
-| `--hidden`, `--embed-dim` | `model.*` |
-| `--train-seasons YEAR...`, `--val-season`, `--test-season` | `data.*` |
+| `--epochs` (max), `--lr`, `--weight-decay`, `--patience`, `--device {auto,cpu,cuda}` | `training.*` |
+| `--num-layers`, `--hidden`, `--embed-dim`, `--dropout` | `model.*` |
+| `--train-seasons YEAR...`, `--val-season`, `--test-season`, `--clip-z` | `data.*` |
+| `--all-seasons` / `--no-all-seasons` | `data.label_all_train_seasons` |
 | `--current-obp` / `--no-current-obp` | `features.include_current_obp` |
 | `--per-pa-rates` / `--no-per-pa-rates` | `features.per_pa_rates` |
 
 `_build_config(args)` loads the TOML, then applies any flag that isn't `None`. `main(argv=None)`
-catches `FileExistsError` (run name taken) and `FileNotFoundError` (no runs yet), prints
+catches `FileExistsError` (run name taken), `FileNotFoundError` (no runs yet), and `RuntimeError`
+(e.g. an old-format checkpoint or changed data), prints
 `error: ...`, and exits with status 1. Command handlers import their modules lazily, so `--help` is fast.
 
 **To add a command:** write `cmd_<name>(args)`, register it in `build_parser()` with
@@ -64,24 +66,35 @@ catches `FileExistsError` (run name taken) and `FileNotFoundError` (no runs yet)
 
 `configs/default.toml` is the default. Copy it to create experiment variants.
 
-```toml
-seed = 42
-[data]        train_seasons = ["2015", ..., "2021"]   val_season = "2022"   test_season = "2023"
-[features]    include_current_obp = true   per_pa_rates = true
-[model]       embed_dim = 16   hidden = 64
-[training]    epochs = 149   lr = 1e-4   device = "auto"
-[evaluation]  top_n_features = 20
-```
+| Key | `default.toml` | Dataclass default (legacy) | Meaning |
+|---|---|---|---|
+| `seed` | 42 | 42 | [06.1] |
+| `data.train_seasons` / `val_season` / `test_season` | 2015–2021 / 2022 / 2023 | same | feature seasons; targets are the next season |
+| `data.label_all_train_seasons` | **true** | false | one labeled graph per training season (585 labels) vs. only the last season's (83) [04.2] |
+| `data.clip_z` | **5.0** | 0.0 | clip standardized features to ±this; 0 = off [04.8] |
+| `features.include_current_obp` | **true** | false | [04.11] |
+| `features.per_pa_rates` | **true** | false | [04.11] |
+| `model.num_layers` | 2 | 2 | conv layers; 0 = MLP on batter features [05.2] |
+| `model.hidden` | **16** | 64 | conv/MLP width |
+| `model.embed_dim` | **0** | 16 | per-player embedding; 0 = none |
+| `model.dropout` | **0.2** | 0.0 | |
+| `training.epochs` | **1000** | 149 | maximum epochs |
+| `training.lr` | **1e-3** | 1e-4 | AdamW learning rate |
+| `training.weight_decay` | **1e-2** | 0.0 | AdamW decoupled weight decay |
+| `training.patience` | **50** | 0 | early stopping; 0 = off [09.4] |
+| `training.device` | auto | auto | `auto`, `cpu`, `cuda` |
+| `evaluation.top_n_features` | 20 | 20 | bars in the importance chart |
+
+The `default.toml` values were chosen by mean validation MSE over 3 seeds [10.6].
 
 `run_config.py` mirrors this with dataclasses: `RunConfig(seed, data: DataConfig, features:
 FeatureConfig, model: ModelConfig, training: TrainingConfig, evaluation: EvaluationConfig)`.
-`FeatureConfig(include_current_obp=False, per_pa_rates=False)` is passed to graph building
-[04.11].
+`cfg.features` is passed to graph building [04.11].
 
 **Dataclass defaults vs. `default.toml`:** dataclass defaults are the *legacy / option-off*
 behavior, used when a key is missing (e.g. a checkpoint saved before an option existed loads as it
-was trained). `default.toml` holds the *recommended* settings, which can differ: both feature
-switches are on there but off in `FeatureConfig`. New options should follow this rule.
+was trained). `default.toml` holds the *recommended* settings, which can differ (bold in the
+table above). New options should follow this rule.
 
 | Function | Args | Returns |
 |---|---|---|
@@ -101,27 +114,36 @@ between experiments belongs in the run config.
 
 1. `new_run_dir(run_name)` creates `runs/<name>/figures/` and writes `config.toml`.
 2. `set_seed(cfg.seed)` [06.1]; resolves the device.
-3. `load_graphs(cfg)` [09.6] builds and scales the graphs; prints the validation baseline MSE.
-4. Builds `SeasonOBPModel` [05.2] from `cfg.model`, sized from the training graph's feature widths; `Adam(lr=cfg.training.lr)`.
-5. Runs `cfg.training.epochs` epochs of `train_one_epoch` + `eval_epoch` [06.2–06.3], printing
-   `Epoch NNN | Train x | Val y` each epoch.
-6. Saves `checkpoint.pt`, `history.json`, and `figures/loss_curves.png` [08.2].
+3. `load_graphs(cfg)` [09.6] builds and scales the graphs, then prints the number of training
+   labels and the validation baseline MSE.
+4. Builds `SeasonOBPModel` [05.2] from `cfg.model`, sized from the training graph's feature widths,
+   with `AdamW(lr, weight_decay)`.
+5. Runs up to `cfg.training.epochs` epochs of `train_one_epoch` (on all training graphs) and
+   `eval_epoch` [06.2–06.3], printing `Epoch NNN | Train x | Val y`. It tracks the best validation
+   MSE. If `patience > 0`, it stops after `patience` epochs without improvement and **restores the
+   best epoch's weights**. With `patience = 0` it keeps the final weights (legacy). Training loss
+   includes dropout, so it can sit above validation loss.
+6. Saves `checkpoint.pt`, `history.json` (losses, `best_epoch`, `best_val_loss`, `epochs_run`,
+   `n_train_labels`), and `figures/loss_curves.png` with the best epoch marked [08.2].
 
 **Returns:** `Path` of the run directory.
 
-**Checkpoint contents** (`torch.save` dict): `model_state`, `config` (dict), `pmapping` and
+**Checkpoint contents** (`torch.save` dict): `format` (`CHECKPOINT_FORMAT`, currently 2), `model_state`, `config` (dict), `pmapping` and
 `bmapping` (`{int MLBAM ID: node index}`), `train_mean` (float, mean of masked train targets).
 Load it with `torch.load(..., weights_only=False)`.
 
 ## 09.5 `pipeline.test(run_dir=None, show=False)`
 
 1. Uses `run_dir`, or `latest_run_dir()` if none is given. Loads the checkpoint and rebuilds `RunConfig` from it.
+   **Raises `RuntimeError`** if the checkpoint `format` isn't `CHECKPOINT_FORMAT`. Format 1 (no
+   key) predates the scaling change [04.8]. Its inputs can't be rebuilt, so retrain from its `config.toml`.
 2. `set_seed(cfg.seed)`; rebuilds graphs with `load_graphs(cfg)`. Scalers are refit on the same
    training data, which is deterministic. **Raises `RuntimeError`** if the rebuilt ID mappings
    differ from the checkpoint's, which means `data/gnn_data_long/` changed since training.
 3. Loads the weights, evaluates the validation set, and predicts the test set [06.4].
 4. Writes `metrics.json`: `test_season`, `target_season`, `n_test_batters`, `test_mse`, `test_mae`,
-   `test_baseline_mse` (predict train mean), `beats_baseline`, `val_mse`, `val_baseline_mse`.
+   `test_baseline_mse` (predict train mean), `beats_baseline`, `test_linear_mse` and `beats_linear`
+   (the linear reference [09.6]), `val_mse`, `val_baseline_mse`, `val_linear_mse`.
 5. Figures: `pred_vs_true_test.png` [08.3], two PCA plots [07.2], and `feature_importance.png`
    [07.3, 08.5].
 6. `plt.show()` if `show`, then closes all figures.
@@ -135,7 +157,9 @@ Load it with `torch.load(..., weights_only=False)`.
 | `resolve_device(name)` | `torch.device`; `"auto"` → CUDA if available, else CPU |
 | `new_run_dir(name=None)` | new `Path` under `RUNS_DIR`; raises `FileExistsError` if it exists |
 | `latest_run_dir()` | run with the newest `checkpoint.pt`; raises `FileNotFoundError` if none |
-| `load_graphs(cfg)` | `(train_graph, val_graph, test_graph, pmapping, bmapping, train_mean)`, scaled [04.2, 04.8] |
+| `load_graphs(cfg)` | `(train_graphs: list, val_graph, test_graph, pmapping, bmapping, train_mean)`, scaled with `cfg.data.clip_z` [04.2, 04.8] |
+| `label_seasons(cfg)` | feature seasons whose batters are labeled in training (all train seasons, or just the last) |
+| `linear_baseline(cfg)` | `{"val", "test", "slope", "intercept"}`: OLS of next-season OBP on current OBP, fit on the same labeled batter-seasons as the GNN [11.2]. The reference a model must beat. |
 | `build_model(cfg, graph, pmapping, bmapping)` | `SeasonOBPModel` sized from the mappings, `graph`'s pitcher/batter `x` widths, and `cfg.model` |
 | `baseline_mse(graph, mean)` | MSE of predicting `mean` for the graph's masked batters |
 
@@ -144,8 +168,8 @@ Load it with `torch.load(..., weights_only=False)`.
 ```
 runs/<name>/
   config.toml          exact config used (reusable with --config)
-  checkpoint.pt        weights + config + ID mappings + train mean
-  history.json         train_loss[], val_loss[], val_baseline_mse
+  checkpoint.pt        format + weights (best epoch with early stopping) + config + ID mappings + train mean
+  history.json         train_loss[], val_loss[], val_baseline_mse, best_epoch, best_val_loss, epochs_run, n_train_labels
   metrics.json         written by test
   figures/
     loss_curves.png            (train)
@@ -155,9 +179,10 @@ runs/<name>/
     feature_importance.png     (test)
 ```
 
-Verified: `baseball-gnn train` with the default config reproduces the earlier seed-42 result
-(final Val 0.0013), and `test` on that run reports `val_mse` 0.00126 and `test_mse` 0.00124 against
-a test baseline of 0.00089.
+Verified: `baseball-gnn pipeline` with the current `default.toml` (seed 42) stops early at epoch
+260, keeps epoch 210, and reports `val_mse` 0.00075 and `test_mse` 0.00074, against a mean baseline
+of 0.00102 and a linear reference of 0.00068. These numbers are identical to tuning run
+`clip-l2h16-s42` [10.6].
 
 ## 09.8 `pipeline.compare(run_dirs=None)`
 
@@ -166,10 +191,12 @@ has a `metrics.json`). Raises `FileNotFoundError` if there are none.
 
 **Returns:** `(per_run, by_variant)` DataFrames.
 - `per_run`: `run`, `current_obp`, `per_pa_rates`, `seed`, `val_mse`, `val_baseline_mse`,
-  `test_mse`, `test_baseline_mse`, `test_mae`, `beats_baseline`.
-- `by_variant`: runs whose configs are identical except for `seed` are grouped. Columns:
-  `current_obp`, `per_pa_rates`, `seeds`, the mean and std of `val_mse` and `test_mse`,
-  `test_baseline_mse`, `beats_baseline` (number of seeds that beat it), and
+  `test_mse`, `test_baseline_mse`, `test_mae`, `beats_baseline`, `test_linear_mse`, `beats_linear`
+  (blank for runs tested before the linear reference existed).
+- `by_variant`: runs whose configs are identical except for `seed` are grouped. Columns: `name`
+  (run name minus a trailing `-s<seed>`), `current_obp`, `per_pa_rates`, `seeds`, the mean and std of `val_mse` and `test_mse`,
+  `test_baseline_mse`, `beats_baseline` (number of seeds that beat it), `test_linear_mse`,
+  `beats_linear`, and
   `test_mse_vs_baseline` (mean test MSE / baseline; below 1 is better than predicting the mean).
 
 CLI: `baseball-gnn compare [RUN ...] [--out file.csv]` prints both tables and, with `--out`, also

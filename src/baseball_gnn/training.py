@@ -15,18 +15,27 @@ def set_seed(seed):
 
 
 def train_one_epoch(model, data, optimizer, device):
+    """
+    One full-batch optimizer step on masked batter MSE.
+
+    `data` is a HeteroData graph or a list of them (e.g. one graph per training season). With a
+    list, predictions for every labeled batter in every graph are pooled into a single loss, so
+    each labeled batter-season counts equally.
+    """
     model.train()
-    data = data.to(device)
+    graphs = data if isinstance(data, (list, tuple)) else [data]
 
     optimizer.zero_grad()
 
-    x_dict = model(data)
-    pred = model.predict_batter_OBP(x_dict)
+    preds, targets = [], []
+    for g in graphs:
+        g = g.to(device)
+        pred = model.predict_batter_OBP(model(g))
+        mask = g["batter"].mask == 1
+        preds.append(pred[mask])
+        targets.append(g["batter"].y[mask])
 
-    y_true = data["batter"].y
-    mask = data["batter"].mask
-
-    loss = F.mse_loss(pred[mask==1], y_true[mask==1])
+    loss = F.mse_loss(torch.cat(preds), torch.cat(targets))
 
     loss.backward()
     optimizer.step()
