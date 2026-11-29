@@ -55,18 +55,26 @@ def _finish(fig, path):
     return fig
 
 
-def plot_loss_curves(train_losses, val_losses, baseline_mse=None, path=None):
-    """Train and validation MSE per epoch, with the predict-the-mean baseline for reference."""
+def plot_loss_curves(train_losses, val_losses, baseline_mse=None, best_epoch=None, path=None):
+    """
+    Train and validation MSE per epoch, with the predict-the-mean baseline for reference.
+    `best_epoch` (1-based) marks the epoch whose weights were kept by early stopping.
+    """
     with plt.rc_context(STYLE):
         fig, ax = plt.subplots(figsize=(8, 4.5))
         epochs = np.arange(1, len(train_losses) + 1)
 
         ax.plot(epochs, train_losses, color=SERIES_1, linewidth=2, label="Train")
         ax.plot(epochs, val_losses, color=SERIES_2, linewidth=2, label="Validation")
-        # Direct labels at line ends
-        for losses, color, name in [(train_losses, SERIES_1, "Train"), (val_losses, SERIES_2, "Validation")]:
+        # Direct labels at line ends; when the two end values are close (log scale), push the
+        # labels apart vertically so they don't overlap
+        close = abs(np.log10(train_losses[-1]) - np.log10(val_losses[-1])) < 0.08
+        train_higher = train_losses[-1] >= val_losses[-1]
+        for losses, color, name, higher in [(train_losses, SERIES_1, "Train", train_higher),
+                                             (val_losses, SERIES_2, "Validation", not train_higher)]:
+            dy = (6 if higher else -6) if close else 0
             ax.annotate(f"{name} {losses[-1]:.4f}", xy=(epochs[-1], losses[-1]),
-                        xytext=(6, 0), textcoords="offset points", va="center",
+                        xytext=(6, dy), textcoords="offset points", va="center",
                         color=INK_PRIMARY, fontsize=9)
             ax.plot(epochs[-1], losses[-1], "o", color=color, markersize=5,
                     markeredgecolor=SURFACE, markeredgewidth=1.5)
@@ -74,6 +82,10 @@ def plot_loss_curves(train_losses, val_losses, baseline_mse=None, path=None):
         if baseline_mse is not None:
             ax.axhline(baseline_mse, color=INK_SECONDARY, linestyle="--", linewidth=1,
                        label=f"Baseline (predict mean) {baseline_mse:.4f}")
+
+        if best_epoch is not None:
+            ax.axvline(best_epoch, color=INK_SECONDARY, linestyle=":", linewidth=1,
+                       label=f"Best val epoch ({best_epoch}), weights kept")
 
         ax.set_yscale("log")
         ax.set_xlabel("Epoch")

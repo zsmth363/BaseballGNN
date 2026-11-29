@@ -1,4 +1,8 @@
-"""Run configuration: loaded from a TOML file, optionally overridden from the command line."""
+"""Run configuration: loaded from a TOML file, optionally overridden from the command line.
+
+Dataclass defaults are the legacy / option-off behavior, used when a key is missing (e.g. a
+checkpoint saved before an option existed). configs/default.toml holds the recommended settings.
+"""
 import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -13,6 +17,8 @@ class DataConfig:
     train_seasons: list[str] = field(default_factory=lambda: [str(y) for y in range(2015, 2022)])
     val_season: str = "2022"
     test_season: str = "2023"
+    label_all_train_seasons: bool = False   # one labeled graph per train season (False: last season only)
+    clip_z: float = 0.0                     # clip standardized features to +/- this; 0 = off
 
 
 @dataclass
@@ -23,14 +29,18 @@ class FeatureConfig:
 
 @dataclass
 class ModelConfig:
-    embed_dim: int = 16
-    hidden: int = 64
+    embed_dim: int = 16       # per-player embedding size; 0 disables embeddings
+    hidden: int = 64          # conv / MLP width
+    num_layers: int = 2       # HeteroConv layers; 0 = MLP on batter features (no graph)
+    dropout: float = 0.0
 
 
 @dataclass
 class TrainingConfig:
-    epochs: int = 149
+    epochs: int = 149         # maximum epochs
     lr: float = 1e-4
+    weight_decay: float = 0.0 # AdamW decoupled weight decay
+    patience: int = 0         # early stopping: stop after this many epochs without val improvement; 0 = off
     device: str = "auto"
 
 

@@ -42,22 +42,37 @@ def batter_feature_names(path, season, features=None):
     return list(batter_feature_frame(pd.read_csv(os.path.join(path, files[0])), features).columns)
 
 
-def load_all_data(path, train_seasons, val_season, test_season, features=None):
+def load_all_data(path, train_seasons, val_season, test_season, features=None, label_all_seasons=False):
+    """
+    Build the training graphs, validation graph, and test graph with shared global ID mappings.
 
+    Args:
+        label_all_seasons: if True, training uses one graph per training season, each with its own
+            features, next-season targets, and next-season edges, so every season's batters are
+            labeled. If False (legacy), training uses a single graph with the last training
+            season's features and targets plus edges from all training seasons
+            (build_multi_season_graph).
+
+    Returns:
+        (train_graphs: list[HeteroData], val_graph, test_graph, pmapping, bmapping)
+    """
     seasons = train_seasons + [val_season, test_season, str(int(test_season)+1)] # Need to include ids for the target season of the test graph
     all_files = [_ for _ in os.listdir(path) if any(season in _ for season in seasons)]
 
     # Build global ID mappings (stable across all seasons)
     pmapping, bmapping = build_global_mappings(all_files, path)
 
-    # Build training graph from multiple seasons combined
-    train_graph = build_multi_season_graph(train_seasons, path, pmapping, bmapping, features)
+    # Build training graph(s)
+    if label_all_seasons:
+        train_graphs = [build_season_graph(s, path, pmapping, bmapping, features)[0] for s in train_seasons]
+    else:
+        train_graphs = [build_multi_season_graph(train_seasons, path, pmapping, bmapping, features)]
 
     # Build validation & test graphs (single-season)
     val_graph, _, _  = build_season_graph(val_season, path, pmapping, bmapping, features)
     test_graph, _, _  = build_season_graph(test_season, path, pmapping, bmapping, features)
 
-    return train_graph, val_graph, test_graph, pmapping, bmapping
+    return train_graphs, val_graph, test_graph, pmapping, bmapping
 
 def build_multi_season_graph(seasons, path, pmapping, bmapping, features=None):
 
@@ -238,40 +253,36 @@ def build_global_mappings(all_files, path):
 
     return pmapping, bmapping
 
-def scale_graph_features(train_graph, val_graph, test_graph):
-    # ---- Pitchers ----
-    p_train = train_graph["pitcher"].x.cpu().numpy()
-    p_scaler = StandardScaler()
-    p_scaler.fit(p_train)
+def scale_graphs(train_graphs, eval_graphs, clip_z=0.0):
+    """
+    Standardize node features with one StandardScaler per node type.
 
-    train_graph["pitcher"].x = torch.from_numpy(
-        p_scaler.transform(p_train)
-    ).float()
+    Scalers are fit only on rows of players who appear that season (non-zero rows) across all
+    training graphs, so the zero-filled rows of absent players don't distort the mean and std.
+    After transforming, absent players' rows are set back to 0 (i.e. the training mean).
+    If clip_z > 0, scaled values are clipped to [-clip_z, clip_z]. This guards against features
+    that are nearly constant in the fit rows (e.g. Rep/PA within one season) blowing up on other
+    seasons.
+    Graphs are modified in place (x is replaced).
 
-    val_graph["pitcher"].x = torch.from_numpy(
-        p_scaler.transform(val_graph["pitcher"].x.cpu().numpy())
-    ).float()
+    Args:
+        train_graphs: list of HeteroData used to fit the scalers (and transformed).
+        eval_graphs: list of HeteroData transformed with the fitted scalers.
 
-    test_graph["pitcher"].x = torch.from_numpy(
-        p_scaler.transform(test_graph["pitcher"].x.cpu().numpy())
-    ).float()
-
-    # ---- Batters ----
-    b_train = train_graph["batter"].x.cpu().numpy()
-    b_scaler = StandardScaler()
-    b_scaler.fit(b_train)
-
-    train_graph["batter"].x = torch.from_numpy(
-        b_scaler.transform(b_train)
-    ).float()
-
-    val_graph["batter"].x = torch.from_numpy(
-        b_scaler.transform(val_graph["batter"].x.cpu().numpy())
-    ).float()
-
-    test_graph["batter"].x = torch.from_numpy(
-        b_scaler.transform(test_graph["batter"].x.cpu().numpy())
-    ).float()
-
-    return train_graph, val_graph, test_graph, p_scaler, b_scaler
-
+    Returns:
+        {"pitcher": StandardScaler, "batter": StandardScaler}
+    """
+    scalers = {}
+    for node in ("pitcher", "batter"):
+        present = lambda g: g[node].x.abs().sum(dim=1) > 0
+        fit_rows = torch.cat([g[node].x[present(g)] for g in train_graphs]).cpu().numpy()
+        scaler = StandardScaler().fit(fit_rows)
+        for g in list(train_graphs) + list(eval_graphs):
+            keep = present(g)
+            x = torch.from_numpy(scaler.transform(g[node].x.cpu().numpy())).float()
+            if clip_z > 0:
+                x = x.clamp(-clip_z, clip_z)
+            x[~keep] = 0.0
+            g[node].x = x
+        scalers[node] = scaler
+    return scalers

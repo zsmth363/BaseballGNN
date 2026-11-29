@@ -88,8 +88,9 @@ graph only **[04.8]**. File formats are in **[04.9]**.
 
 ### Models → [05]
 Three heterogeneous GraphSAGE models, all two `HeteroConv` layers over the obp/rev_obp edges:
-- `SeasonOBPModel` — **the one in use**. Concatenates learned per-player embeddings to stats and
-  predicts batter OBP per node via `predict_batter_OBP(x_dict)` **[05.2]**.
+- `SeasonOBPModel` — **the one in use**. Configurable number of conv layers (0 = plain MLP),
+  width, dropout, and optional per-player embeddings. Predicts batter OBP per node via
+  `predict_batter_OBP(x_dict)` **[05.2]**.
 - `OBPGraphModel` — edge-level matchup OBP regression, lazy input sizes **[05.3]**.
 - `OBPGraphModelWithEmbeddings` — edge-level with embeddings and global/pitcher/batter biases
   **[05.4]**.
@@ -116,9 +117,13 @@ Shared light-mode palette and rc style **[08.1]**.
 ### CLI, run configuration, and pipeline → [09]
 One command, `baseball-gnn` (or `python -m baseball_gnn`), with subcommands `fetch`, `preprocess`,
 `train`, `test`, `pipeline`, `compare`, `feature-pca` **[09.1–09.2]**. Settings come from `configs/default.toml`, and any
-value can be overridden with a flag (`--epochs`, `--lr`, `--seed`, ...) **[09.3]**. `train` writes
-a run to `runs/<name>/` (checkpoint, saved config, loss history and curve) **[09.4]**. `test` loads
-a run (latest by default) and writes `metrics.json` plus the evaluation figures **[09.5]**.
+value can be overridden with a flag (`--epochs`, `--lr`, `--seed`, `--num-layers`, `--dropout`,
+`--weight-decay`, `--patience`, `--all-seasons`, ...). Every hyperparameter is a config setting,
+and the table of settings with their defaults is in **[09.3]**. `train` writes
+a run to `runs/<name>/` (checkpoint, saved config, loss history and curve), with early stopping
+that keeps the best validation weights **[09.4]**. `test` loads
+a run (latest by default) and writes `metrics.json` (with mean and linear-regression baselines)
+plus the evaluation figures **[09.5]**.
 `compare` tabulates runs against the baseline and groups seeds of the same variant **[09.8]**.
 Batter feature options (`[features]`: current-season OBP, per-PA rates; both on in
 `default.toml`) are in **[04.11]**. Run
@@ -135,10 +140,10 @@ input. The 2020 short season distorts counting stats **[11.8]**.
 
 ### Archive, caveats, status → [10]
 `archive/` holds the first prototypes (homogeneous GAT hit predictor, etc.) **[10.1]**. Known
-modeling caveats such as target-season edges in the graph **[10.2]**. Current result: the model
-does not yet beat the predict-the-mean baseline **[10.3]**, even with current OBP and per-PA rates
-added, while a one-variable linear regression on current OBP does (0.69× baseline). The model and
-training setup are the bottleneck **[10.5]**.
+modeling caveats such as target-season edges in the graph **[10.2]**. Current result: with the default setup (all-season
+labels, small regularized GNN, early stopping) the model beats predicting the mean (test 0.69×)
+but only ties a one-variable linear regression on current OBP **[10.6]**. Earlier setups and the
+feature experiment are in **[10.3]**, **[10.5]**.
 
 ## Common commands
 
@@ -151,6 +156,7 @@ baseball-gnn train --config runs/exp1/config.toml --name exp1-repeat
 baseball-gnn feature-pca                  # PCA of batter features vs target -> analysis/feature_pca/
 baseball-gnn pipeline --current-obp --per-pa-rates --name both-s42   # feature options
 baseball-gnn compare                      # all tested runs vs the baseline, grouped by variant
+baseball-gnn pipeline --num-layers 1 --hidden 32 --dropout 0.3 --name try1   # hyperparameters
 baseball-gnn fetch                        # re-download season stats (slow)
 ```
 

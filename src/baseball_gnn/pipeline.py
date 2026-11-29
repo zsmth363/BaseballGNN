@@ -8,7 +8,8 @@ import numpy as np
 import torch
 
 from baseball_gnn.analysis import feature_embd_analysis, get_batter_feature_names, permutation_importance
-from baseball_gnn.data.hetero_dataset import load_all_data, scale_graph_features
+from baseball_gnn.data.hetero_dataset import load_all_data, scale_graphs
+from baseball_gnn.feature_analysis import build_feature_target_table
 from baseball_gnn.models import SeasonOBPModel
 from baseball_gnn.paths import GNN_DATA_DIR, RUNS_DIR
 from baseball_gnn.run_config import RunConfig, to_toml
@@ -16,6 +17,9 @@ from baseball_gnn.training import eval_epoch, get_batter_predictions, set_seed, 
 from baseball_gnn.visualization import plot_feature_importance, plot_loss_curves, plot_pred_vs_true
 
 CHECKPOINT = "checkpoint.pt"
+# Bump when graph building/scaling changes so old checkpoints aren't evaluated on different inputs.
+# 2: scalers fit on present players only; optional per-season training graphs.
+CHECKPOINT_FORMAT = 2
 
 
 # ---------------------------------------------------------------- helpers
@@ -45,21 +49,53 @@ def latest_run_dir():
 
 
 def load_graphs(cfg):
-    """Build and scale train/val/test graphs for the configured seasons."""
+    """
+    Build and scale the graphs for the configured seasons.
+
+    Returns:
+        (train_graphs: list, val_graph, test_graph, pmapping, bmapping, train_mean), where
+        train_mean is the mean of all labeled training targets (for the mean baseline).
+    """
     d = cfg.data
-    train_graph, val_graph, test_graph, pmapping, bmapping = load_all_data(
-        GNN_DATA_DIR, d.train_seasons, d.val_season, d.test_season, features=cfg.features)
-    # Mean of real (masked) training targets, for the predict-the-mean baseline
-    train_mean = float(train_graph["batter"].y[train_graph["batter"].mask == 1].mean())
-    train_graph, val_graph, test_graph, _, _ = scale_graph_features(train_graph, val_graph, test_graph)
-    return train_graph, val_graph, test_graph, pmapping, bmapping, train_mean
+    train_graphs, val_graph, test_graph, pmapping, bmapping = load_all_data(
+        GNN_DATA_DIR, d.train_seasons, d.val_season, d.test_season, features=cfg.features,
+        label_all_seasons=d.label_all_train_seasons)
+    train_mean = float(torch.cat([g["batter"].y[g["batter"].mask == 1] for g in train_graphs]).mean())
+    scale_graphs(train_graphs, [val_graph, test_graph], clip_z=d.clip_z)
+    return train_graphs, val_graph, test_graph, pmapping, bmapping, train_mean
 
 
 def build_model(cfg, graph, pmapping, bmapping):
-    """SeasonOBPModel sized from the mappings and the graph's actual feature widths."""
+    """SeasonOBPModel sized from the mappings, the graph's feature widths, and cfg.model."""
+    m = cfg.model
     return SeasonOBPModel(num_pitchers=len(pmapping), num_batters=len(bmapping),
                           pitcher_in=graph["pitcher"].x.shape[1], batter_in=graph["batter"].x.shape[1],
-                          embed_dim=cfg.model.embed_dim, hidden=cfg.model.hidden)
+                          embed_dim=m.embed_dim, hidden=m.hidden, num_layers=m.num_layers, dropout=m.dropout)
+
+
+def label_seasons(cfg):
+    """Feature seasons whose batters are labeled during training."""
+    d = cfg.data
+    return list(d.train_seasons) if d.label_all_train_seasons else [d.train_seasons[-1]]
+
+
+def linear_baseline(cfg):
+    """
+    Reference model: ordinary least squares of next-season OBP on current-season OBP, fit on the
+    same labeled training batter-seasons the GNN uses.
+
+    Returns:
+        {"val": mse, "test": mse, "slope": float, "intercept": float}
+    """
+    from sklearn.linear_model import LinearRegression
+
+    _, y, meta = build_feature_target_table(label_seasons(cfg))
+    lr = LinearRegression().fit(meta[["current_obp"]], y)
+    out = {"slope": float(lr.coef_[0]), "intercept": float(lr.intercept_)}
+    for split, season in (("val", cfg.data.val_season), ("test", cfg.data.test_season)):
+        _, ys, ms = build_feature_target_table([season])
+        out[split] = float(((lr.predict(ms[["current_obp"]]) - ys) ** 2).mean())
+    return out
 
 
 def baseline_mse(graph, mean):
@@ -77,22 +113,38 @@ def train(cfg: RunConfig, run_name=None):
 
     set_seed(cfg.seed)
     device = resolve_device(cfg.training.device)
-    train_graph, val_graph, _, pmapping, bmapping, train_mean = load_graphs(cfg)
+    train_graphs, val_graph, _, pmapping, bmapping, train_mean = load_graphs(cfg)
+    n_labeled = sum(int(g["batter"].mask.sum()) for g in train_graphs)
     val_baseline = baseline_mse(val_graph, train_mean)
+    print(f"Training labels: {n_labeled} batter-seasons from {', '.join(label_seasons(cfg))}")
     print(f"Baseline val MSE (always predict train mean): {val_baseline:.5f}")
 
-    model = build_model(cfg, train_graph, pmapping, bmapping).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.training.lr)
+    model = build_model(cfg, train_graphs[0], pmapping, bmapping).to(device)
+    t = cfg.training
+    optimizer = torch.optim.AdamW(model.parameters(), lr=t.lr, weight_decay=t.weight_decay)
 
     train_losses, val_losses = [], []
-    for epoch in range(1, cfg.training.epochs + 1):
-        train_loss = train_one_epoch(model, train_graph, optimizer, device)
+    best_val, best_epoch, best_state = float("inf"), 0, None
+    for epoch in range(1, t.epochs + 1):
+        train_loss = train_one_epoch(model, train_graphs, optimizer, device)
         val_loss, _, _ = eval_epoch(model, val_graph, device)
         train_losses.append(train_loss)
         val_losses.append(val_loss)
         print(f"Epoch {epoch:03d} | Train {train_loss:.4f} | Val {val_loss:.4f}")
+        if val_loss < best_val:
+            best_val, best_epoch = val_loss, epoch
+            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        if t.patience and epoch - best_epoch >= t.patience:
+            print(f"Early stopping: no val improvement for {t.patience} epochs")
+            break
+
+    if t.patience:
+        # Early stopping keeps the weights from the best validation epoch
+        model.load_state_dict(best_state)
+        print(f"Restored best weights from epoch {best_epoch} (val {best_val:.5f})")
 
     torch.save({
+        "format": CHECKPOINT_FORMAT,
         "model_state": model.state_dict(),
         "config": cfg.to_dict(),
         "pmapping": {int(k): v for k, v in pmapping.items()},
@@ -100,9 +152,12 @@ def train(cfg: RunConfig, run_name=None):
         "train_mean": train_mean,
     }, run_dir / CHECKPOINT)
 
-    history = {"train_loss": train_losses, "val_loss": val_losses, "val_baseline_mse": val_baseline}
+    history = {"train_loss": train_losses, "val_loss": val_losses, "val_baseline_mse": val_baseline,
+               "best_epoch": best_epoch, "best_val_loss": best_val, "epochs_run": len(train_losses),
+               "n_train_labels": n_labeled}
     (run_dir / "history.json").write_text(json.dumps(history, indent=2))
     plot_loss_curves(train_losses, val_losses, baseline_mse=val_baseline,
+                     best_epoch=best_epoch if t.patience else None,
                      path=run_dir / "figures" / "loss_curves.png")
     plt.close("all")
     print(f"Saved checkpoint to {run_dir / CHECKPOINT}")
@@ -115,6 +170,10 @@ def test(run_dir=None, show=False):
     ckpt = torch.load(run_dir / CHECKPOINT, map_location="cpu", weights_only=False)
     cfg = RunConfig.from_dict(ckpt["config"])
     print(f"Testing run: {run_dir}")
+    if ckpt.get("format", 1) != CHECKPOINT_FORMAT:
+        raise RuntimeError(f"{run_dir.name} was trained with an older graph/scaling setup (checkpoint format "
+                           f"{ckpt.get('format', 1)}, current {CHECKPOINT_FORMAT}). Retrain it with its saved "
+                           f"config: baseball-gnn pipeline --config {run_dir / 'config.toml'} --name <new-name>")
 
     set_seed(cfg.seed)
     device = resolve_device(cfg.training.device)
@@ -130,6 +189,7 @@ def test(run_dir=None, show=False):
     pred, true = get_batter_predictions(model, test_graph, device)
     test_mse = float(((pred - true) ** 2).mean())
     test_baseline = float(((true - ckpt["train_mean"]) ** 2).mean())
+    linear = linear_baseline(cfg)
     metrics = {
         "test_season": cfg.data.test_season,
         "target_season": str(int(cfg.data.test_season) + 1),
@@ -138,8 +198,11 @@ def test(run_dir=None, show=False):
         "test_mae": float(np.abs(pred - true).mean()),
         "test_baseline_mse": test_baseline,
         "beats_baseline": test_mse < test_baseline,
+        "test_linear_mse": linear["test"],
+        "beats_linear": test_mse < linear["test"],
         "val_mse": float(val_loss),
         "val_baseline_mse": baseline_mse(val_graph, ckpt["train_mean"]),
+        "val_linear_mse": linear["val"],
     }
     (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
 
@@ -174,6 +237,8 @@ def compare(run_dirs=None):
         whose configs differ only in seed and reports the mean and std of each metric plus how many
         seeds beat the baseline.
     """
+    import re
+
     import pandas as pd
 
     if run_dirs is None:
@@ -189,21 +254,27 @@ def compare(run_dirs=None):
         rows.append({
             "run": d.name,
             "variant": json.dumps(variant, sort_keys=True),
+            "name": re.sub(r"-s\d+$", "", d.name),
             "current_obp": cfg.get("features", {}).get("include_current_obp", False),
             "per_pa_rates": cfg.get("features", {}).get("per_pa_rates", False),
             "seed": cfg["seed"],
             "val_mse": m["val_mse"], "val_baseline_mse": m["val_baseline_mse"],
             "test_mse": m["test_mse"], "test_baseline_mse": m["test_baseline_mse"],
             "test_mae": m["test_mae"], "beats_baseline": m["beats_baseline"],
+            "test_linear_mse": m.get("test_linear_mse"), "beats_linear": m.get("beats_linear"),
         })
     per_run = pd.DataFrame(rows)
 
     g = per_run.groupby("variant", sort=False)
-    by_variant = g.agg(current_obp=("current_obp", "first"), per_pa_rates=("per_pa_rates", "first"),
+    by_variant = g.agg(name=("name", "first"), current_obp=("current_obp", "first"), per_pa_rates=("per_pa_rates", "first"),
                        seeds=("seed", "count"),
                        val_mse=("val_mse", "mean"), val_mse_std=("val_mse", "std"),
                        test_mse=("test_mse", "mean"), test_mse_std=("test_mse", "std"),
                        test_baseline_mse=("test_baseline_mse", "first"),
-                       beats_baseline=("beats_baseline", "sum")).reset_index(drop=True)
+                       beats_baseline=("beats_baseline", "sum"),
+                       test_linear_mse=("test_linear_mse", "first"),
+                       beats_linear=("beats_linear", "sum")).reset_index(drop=True)
     by_variant["test_mse_vs_baseline"] = by_variant["test_mse"] / by_variant["test_baseline_mse"]
-    return per_run.drop(columns="variant"), by_variant
+    # Runs tested before the linear baseline existed have no value: show blank, not 0
+    by_variant["beats_linear"] = by_variant["beats_linear"].where(by_variant["test_linear_mse"].notna())
+    return per_run.drop(columns=["variant", "name"]), by_variant

@@ -1,6 +1,7 @@
 # Default run configuration. Copy this file to make an experiment variant and pass it with
 #   baseball-gnn train --config configs/<name>.toml
 # Any value can also be overridden on the command line (see `baseball-gnn train --help`).
+# Values were chosen by mean validation MSE over 3 seeds (see .claude/docs/10, section 10.6).
 
 seed = 42
 
@@ -8,18 +9,24 @@ seed = 42
 train_seasons = ["2015", "2016", "2017", "2018", "2019", "2020", "2021"]
 val_season = "2022"
 test_season = "2023"
+label_all_train_seasons = true   # one labeled graph per training season (585 labels vs 83)
+clip_z = 5.0                     # clip standardized features to +/- this; 0 = off
 
 [features]
 include_current_obp = true    # keep this season's OBP as a batter input (target is next season's)
 per_pa_rates = true           # divide batter counting stats by PA (seasons of different length compare)
 
 [model]
-embed_dim = 16
-hidden = 64
+num_layers = 2           # graph conv layers; 0 = MLP on batter features only
+hidden = 16              # conv / MLP width
+embed_dim = 0            # learned per-player embedding size; 0 = none
+dropout = 0.2
 
 [training]
-epochs = 149
-lr = 1e-4
+epochs = 1000            # maximum; early stopping usually ends training much sooner
+lr = 1e-3
+weight_decay = 1e-2      # AdamW
+patience = 50            # stop after this many epochs without validation improvement; 0 = off
 device = "auto"          # "auto", "cpu", or "cuda"
 
 [evaluation]

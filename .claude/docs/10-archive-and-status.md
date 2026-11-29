@@ -6,6 +6,7 @@
 - 10.3 Current results
 - 10.4 Open work / ideas
 - 10.5 Batter feature experiment (current OBP, per-PA rates)
+- 10.6 Model setup experiment (regularization, early stopping, all-season labels)
 
 ---
 
@@ -27,23 +28,24 @@ The project write-up is `docs/GNNs_in_Baseball_Pitch_Sequencing___Milestone.pdf`
 - **Target-season edges.** Season graphs use season *s+1* matchup edges [04.4] alongside season *s*
   features to predict season *s+1* OBP. Who-faced-whom in the target season is information you
   wouldn't have in advance. Edge OBP values aren't used by `SeasonOBPModel`, but the edge structure is.
-- **Few labels.** The training graph labels only the last training season (83 batters) [04.3].
-  The earlier seasons add edges but no targets.
+- **Few labels** (fixed by `data.label_all_train_seasons`, on by default). The legacy training graph
+  labels only the last training season (83 batters) [04.3].
 - **Current-season OBP is excluded** from batter features (it was dropped to avoid leaking the old
   same-season target). It is now a legitimate predictor of next-season OBP, and it correlates more
   strongly with the target (r 0.51) than any current input [11.8].
 - **The 2020 season (60 games) distorts counting stats.** Its batters average 228 PA vs. 619, and
   they form a separate cluster in the feature space [11.8]. Counting stats need per-PA or per-game
   normalization to be comparable across seasons.
-- **Scaler fit includes zero-filled rows** for absent players [04.8], which skews the means and
-  standard deviations.
+- ~~Scaler fit includes zero-filled rows~~ Fixed: scalers fit on present players only [04.8].
+  Side effect: with a single fitting season, near-constant features (e.g. `Rep/PA`) explode on other
+  seasons (|z| 32). `data.clip_z` (5 by default) guards against this.
 - **File matching by substring** (`season in filename`). It's fine for 4-digit years, but fragile if
   filenames gain other numbers.
 - **History:** before the bug-fix commits, the target was same-season AVG (computable exactly from
   H/AB in the features), and evaluation was unmasked. Results from before those fixes are not
   comparable.
 
-## 10.3 Current results (default split, seed 42, 149 epochs, CPU)
+## 10.3 Results before the model-setup fixes (default split, seed 42, 149 epochs, CPU)
 
 | Metric | Value |
 |---|---|
@@ -51,7 +53,7 @@ The project write-up is `docs/GNNs_in_Baseball_Pitch_Sequencing___Milestone.pdf`
 | Final train MSE | 0.0009 |
 | Final validation MSE | 0.0013 |
 
-The model **does not beat the mean baseline**. Validation loss levels off while training loss keeps
+This was the original setup. See 10.6 for the current setup, which does beat the mean baseline. The original model **did not beat the mean baseline**. Validation loss levels off while training loss keeps
 falling (overfitting). Permutation importance ranks pitch-velocity-faced features (`SLv`, `FBv`)
 highly, which suggests noise rather than real signal.
 
@@ -60,13 +62,13 @@ highly, which suggests noise rather than real signal.
 - Use `baseball-gnn feature-pca` [11] to guide feature selection: plate discipline (BB/K, BB%,
   O-Swing%), value (wOBA, wRAA, WPA/LI), and power (ISO, HR/FB) carry the signal.
 - ~~Add current-season OBP and per-PA rates~~ Done as config options [04.11]. They help, but not enough [10.5].
-- **Fix the model and training setup first.** A one-variable linear regression beats the GNN by a
-  wide margin on the same labels [10.5]. Candidates: far fewer parameters (hidden 64 + per-player
-  embeddings on 83 labels), weight decay or dropout, early stopping on validation, and a linear or
-  MLP baseline in `test` metrics so every run is compared against it.
-- Label every training season (7x the labels) (each season *s* graph with an *s+1* target) instead of only the last.
+- ~~Fix the model and training setup~~ Done [10.6]. The GNN now beats the mean baseline and ties
+  the linear reference. Next: beat the linear reference. Ideas: a residual/skip connection from
+  current OBP, tuning the MLP variant (it was still improving at 1000 epochs), and a proper
+  hyperparameter search with more seeds.
+- ~~Label every training season~~ Done (`data.label_all_train_seasons`).
 - Use season *s* edges (or none) to remove target-season information.
-- Regularization or early stopping against validation; fit the scaler on masked rows only.
+- ~~Regularization, early stopping, scaler fit on present rows~~ Done [10.6].
 - Edge-level training loop for the matchup models [05.3–05.4].
 - Re-enable and fix the preprocessing writes [03.1] and the Statcast download [02.3] so data can be
   regenerated from scratch.
@@ -94,3 +96,40 @@ the tables are in `analysis/feature_variants*.csv` (gitignored).
 alone, trained on the same 83 batters (2021 → 2022), gets test MSE **0.00061**, i.e. 0.69× the
 baseline (slope 0.58: regression toward the mean). Pooled over 2015–2021 (585 batters) it gets
 0.00068. The information is in the inputs; the GNN setup is what fails to use it [10.4].
+
+## 10.6 Model setup experiment (regularization, early stopping, all-season labels)
+
+Run 2026-11-29 on the `model-setup` branch, with both feature options on, seeds 42/1/2. Defaults
+were **chosen on mean validation MSE**. Test is reported, not used for selection. Run names are
+`tune-*` (no clipping) and `clip-*` (`clip_z = 5`) under `runs/`; tables are in
+`analysis/model_setup*.csv`. "New training" = all-season labels (585), AdamW lr 1e-3, up to 1000
+epochs, early stopping (patience 50, best weights kept).
+
+| Setup | Val MSE (± std) | Test MSE (± std) | Test vs. mean baseline | Beats linear (seeds) |
+|---|---|---|---|---|
+| legacy: 2 layers, h64, emb16, lr 1e-4, 149 epochs, last-season labels, clip 5 | 0.00291 ± 0.00059 | 0.00326 | 3.67× (baseline 0.00089) | 0 / 3 |
+| legacy, last-season labels, new training, h16, clip 5 | 0.00106 ± 0.00028 | 0.00097 | 1.09× (baseline 0.00089) | 0 / 3 |
+| new training, h64 + emb16, no dropout or weight decay | 0.00106 ± 0.00008 | 0.00111 | 1.09× | 0 / 3 |
+| new training, 0 layers (MLP, no graph), h16 | 0.00171 ± 0.00078 | 0.00175 | 1.71× | 0 / 3 |
+| new training, 1 layer, h16 | 0.00080 ± 0.00002 | 0.00093 | 0.90× | 0 / 3 |
+| new training, 2 layers, h16, emb8, clip 5 | **0.00072** ± 0.00009 | 0.00089 ± 0.00022 | 0.87× | 0 / 3 |
+| **new training, 2 layers, h16, no emb, dropout 0.2, wd 1e-2, clip 5 (default)** | **0.00073** ± 0.00008 | **0.00071** ± 0.00005 | **0.69×** | 1 / 3 |
+| new training, 2 layers, h32, dropout 0.3, wd 1e-1, clip 5 | 0.00075 ± 0.00005 | 0.00069 ± 0.00001 | 0.67× | 0 / 3 |
+
+The mean baseline is 0.00102 with all-season labels and 0.00089 with last-season labels (the train
+mean differs). The linear reference is 0.00068 and 0.00061 respectively.
+
+- **Labeling every training season matters most.** With last-season labels only, even the
+  regularized model can't beat the mean baseline.
+- **Small and regularized beats large.** h64 + embeddings without regularization is 1.5× worse on
+  validation.
+- The top three setups are within one standard deviation on validation. The default (no
+  embeddings) was picked as the simplest of the three. Embeddings also tie a model to one player-ID
+  mapping.
+- **Message passing helps in this setup:** 2 layers beat 1, and 1 beats the MLP. The MLP was still
+  improving at 1000 epochs (best epochs 517–989), so it is undertuned. Treat "graph helps" as
+  provisional.
+- Clipping (`clip_z`) changes nothing for the all-season setups (max |z| ≈ 5). It fixes the
+  single-season ones: last-season test MSE went from 0.0195 to 0.00097, and legacy validation from 0.25 to 0.0029.
+- **Status:** the GNN beats predicting the mean (0.69×), but only **ties** the one-variable linear
+  reference (0.00071 vs. 0.00068). It doesn't yet extract value beyond current-season OBP.
