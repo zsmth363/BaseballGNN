@@ -22,6 +22,7 @@ correct regardless of the current working directory.
 | `LOG_DIR` | `ROOT / "logs"` | `preprocessing.log` |
 | `CONFIG_DIR` | `ROOT / "configs"` | run configuration TOML files [09.3] |
 | `RUNS_DIR` | `ROOT / "runs"` | one subdirectory per training run [09.7] |
+| `ANALYSIS_DIR` | `ROOT / "analysis"` | outputs of analysis commands, e.g. `feature-pca` [11.7] |
 
 `ROOT` relies on the `src/baseball_gnn/paths.py` depth. If the file moves, fix `parents[2]`.
 
@@ -57,6 +58,6 @@ the venv's PATH. Re-run it after changing `[project.scripts]`.
 
 ## 01.4 `.gitignore`
 
-Ignores `/data`, `/id_maps`, `/runs/`, `/figures/` (old script output), `logs/`, `*.log`, `__pycache__/`, `*.egg-info/`, `.venv/`.
+Ignores `/data`, `/id_maps`, `/runs/`, `/analysis/`, `/figures/` (old script output), `logs/`, `*.log`, `__pycache__/`, `*.egg-info/`, `.venv/`.
 `/data` and `/id_maps` are anchored to the root on purpose; an unanchored `data` pattern once
 hid `src/baseball_gnn/data/` from git.

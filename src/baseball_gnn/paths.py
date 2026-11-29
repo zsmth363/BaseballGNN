@@ -9,3 +9,4 @@ ID_MAP_DIR = ROOT / "id_maps"
 LOG_DIR = ROOT / "logs"
 CONFIG_DIR = ROOT / "configs"                # run configuration TOML files
 RUNS_DIR = ROOT / "runs"                     # one subdirectory per training run
+ANALYSIS_DIR = ROOT / "analysis"             # outputs of analysis commands (e.g. feature-pca)

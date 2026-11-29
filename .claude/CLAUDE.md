@@ -27,6 +27,7 @@ Search a doc for its section number to jump straight there.
 | [08-visualization.md](docs/08-visualization.md) | `visualization.py` (figure functions, palette) |
 | [09-cli-and-pipeline.md](docs/09-cli-and-pipeline.md) | `cli.py`, `run_config.py`, `pipeline.py`, `configs/`, run outputs |
 | [10-archive-and-status.md](docs/10-archive-and-status.md) | `archive/`, known caveats, current results, open work |
+| [11-feature-analysis.md](docs/11-feature-analysis.md) | `feature_analysis.py`: PCA of batter features vs next-season OBP, findings |
 
 ## Repository layout
 
@@ -44,19 +45,20 @@ src/baseball_gnn/
   visualization.py    loss curves, pred-vs-true, PCA scatter, importance bars
   run_config.py       RunConfig dataclasses, TOML load/save
   pipeline.py         train / test steps used by the CLI
-  cli.py, __main__.py `baseball-gnn` command (fetch, preprocess, train, test, pipeline)
+  feature_analysis.py PCA / correlation of batter features vs next-season OBP
+  cli.py, __main__.py `baseball-gnn` command (fetch, preprocess, train, test, pipeline, feature-pca)
 configs/              run configuration TOML files (default.toml)
 archive/              early prototypes, not imported by anything
 docs/                 project write-up (milestone PDF)
 data/, id_maps/       local data (gitignored, not in the repo)
-runs/, logs/          generated output (gitignored); figures/ is a leftover from the old script
+runs/, analysis/, logs/  generated output (gitignored); figures/ is a leftover from the old script
 ```
 
 ## Section summaries
 
 ### Configuration and paths → [01]
 `paths.py` defines `ROOT`, `DATA_DIR`, `GNN_DATA_DIR`, `ID_MAP_DIR`, `LOG_DIR`, `CONFIG_DIR`,
-`RUNS_DIR`, all derived from `Path(__file__)`, so code works from any working directory **[01.1]**.
+`RUNS_DIR`, `ANALYSIS_DIR`, all derived from `Path(__file__)`, so code works from any working directory **[01.1]**.
 `config.py` holds `PITCHING_FIELDS` (77) and `BATTING_FIELDS` (91) as tuples, the model input
 sizes `PITCHING_DIM = 76` and `BATTING_DIM = 89` computed from them **[01.2]**. Never hardcode a path
 or a feature size; import these. Settings you might vary between experiments (seasons, epochs,
@@ -107,7 +109,8 @@ column order **[07.4]**.
 
 ### Visualization → [08]
 `visualization.py`: every function returns a matplotlib `Figure` and saves it when given `path`.
-`plot_loss_curves`, `plot_pred_vs_true`, `plot_pca`, `plot_feature_importance` **[08.2–08.5]**.
+`plot_loss_curves`, `plot_pred_vs_true`, `plot_pca`, `plot_feature_importance` **[08.2–08.5]**,
+plus `plot_explained_variance`, `plot_signed_bars`, `plot_pc_loadings` for the feature analysis **[08.6–08.8]**.
 Shared light-mode palette and rc style **[08.1]**.
 
 ### CLI, run configuration, and pipeline → [09]
@@ -117,6 +120,15 @@ value can be overridden with a flag (`--epochs`, `--lr`, `--seed`, ...) **[09.3]
 a run to `runs/<name>/` (checkpoint, saved config, loss history and curve) **[09.4]**. `test` loads
 a run (latest by default) and writes `metrics.json` plus the evaluation figures **[09.5]**. Run
 layout is in **[09.7]**.
+
+### Feature analysis → [11]
+`baseball-gnn feature-pca` pools batter-seasons, with features from season *s* and OBP from *s+1*.
+It runs PCA on the 89 standardized batter features, drops near-zero-variance components that come
+from identities like H = 1B+2B+3B+HR **[11.3]**, correlates each PC with the target **[11.4]**,
+and cross-checks with per-feature correlations **[11.5]**. It writes CSVs, a `summary.md`, and
+five figures to `analysis/feature_pca/` **[11.7]**. Findings: plate discipline (PC3), playing
+time (PC1), and power (PC2) track next-season OBP. Current-season OBP (r 0.51) beats every model
+input. The 2020 short season distorts counting stats **[11.8]**.
 
 ### Archive, caveats, status → [10]
 `archive/` holds the first prototypes (homogeneous GAT hit predictor, etc.) **[10.1]**. Known
@@ -131,6 +143,7 @@ baseball-gnn pipeline                     # train + test with configs/default.to
 baseball-gnn train --name exp1 --epochs 300 --lr 5e-4
 baseball-gnn test --run runs/exp1 --show  # omit --run to test the latest run
 baseball-gnn train --config runs/exp1/config.toml --name exp1-repeat
+baseball-gnn feature-pca                  # PCA of batter features vs target -> analysis/feature_pca/
 baseball-gnn fetch                        # re-download season stats (slow)
 ```
 

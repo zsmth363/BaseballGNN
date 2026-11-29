@@ -29,7 +29,11 @@ The project write-up is `docs/GNNs_in_Baseball_Pitch_Sequencing___Milestone.pdf`
 - **Few labels.** The training graph labels only the last training season (83 batters) [04.3].
   The earlier seasons add edges but no targets.
 - **Current-season OBP is excluded** from batter features (it was dropped to avoid leaking the old
-  same-season target). It is now a legitimate predictor of next-season OBP.
+  same-season target). It is now a legitimate predictor of next-season OBP, and it correlates more
+  strongly with the target (r 0.51) than any current input [11.8].
+- **The 2020 season (60 games) distorts counting stats.** Its batters average 228 PA vs. 619, and
+  they form a separate cluster in the feature space [11.8]. Counting stats need per-PA or per-game
+  normalization to be comparable across seasons.
 - **Scaler fit includes zero-filled rows** for absent players [04.8], which skews the means and
   standard deviations.
 - **File matching by substring** (`season in filename`). It's fine for 4-digit years, but fragile if
@@ -52,6 +56,8 @@ highly, which suggests noise rather than real signal.
 
 ## 10.4 Open work / ideas
 
+- Use `baseball-gnn feature-pca` [11] to guide feature selection: plate discipline (BB/K, BB%,
+  O-Swing%), value (wOBA, wRAA, WPA/LI), and power (ISO, HR/FB) carry the signal.
 - Add current-season OBP (and similar rate stats) back as batter features. This changes
   `BATTING_DIM`; update `config.py` [01.2].
 - Label every training season (each season *s* graph with an *s+1* target) instead of only the last.

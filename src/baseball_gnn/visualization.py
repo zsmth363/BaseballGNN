@@ -13,6 +13,8 @@ INK_SECONDARY = "#666666"   # axis ticks, labels, reference lines
 GRID = "#e7e7e7"
 AXIS = "#c2c2c2"
 SURFACE = "#ffffff"
+NEGATIVE = "#ec4647"        # red: negative pole for signed values (blue is the positive pole)
+MUTED = "#9dc8f7"           # light blue: de-emphasized (e.g. not significant)
 
 # Single-hue sequential ramp (light -> dark) for continuous values like OBP
 SEQUENTIAL = LinearSegmentedColormap.from_list(
@@ -145,4 +147,108 @@ def plot_feature_importance(importances, feature_names, top_n=20, path=None):
         ax.tick_params(axis="y", length=0)
         ax.set_xlabel("Increase in MSE when feature is shuffled")
         ax.set_title(f"Top {len(order)} batter features by permutation importance")
+        return _finish(fig, path)
+
+
+def plot_explained_variance(explained, cumulative, path=None):
+    """Bars: variance explained by each PC. Line: cumulative share. Both on the same 0-1 scale."""
+    explained = np.asarray(explained)
+    cumulative = np.asarray(cumulative)
+    pcs = np.arange(1, len(explained) + 1)
+
+    with plt.rc_context(STYLE):
+        fig, ax = plt.subplots(figsize=(8, 4.5))
+        ax.bar(pcs, explained, color=SERIES_1, width=0.7, label="Each component")
+        ax.plot(pcs, cumulative, color=SERIES_2, linewidth=2, marker="o", markersize=5,
+                markeredgecolor=SURFACE, markeredgewidth=1.5,
+                label=f"Cumulative ({cumulative[-1]:.0%} after {pcs[-1]} PCs)")
+        for level in (0.8, 0.9):
+            ax.hlines(level, 0.3, pcs[-1] + 0.5, color=INK_SECONDARY, linestyle="--", linewidth=1)
+            ax.annotate(f"{level:.0%}", xy=(pcs[-1] + 0.7, level), va="center", color=INK_SECONDARY, fontsize=9)
+        ax.set_ylim(0, 1.05)
+        ax.set_xlim(0.3, pcs[-1] + 1.4)
+        ax.set_xticks(pcs)
+        ax.grid(axis="x", visible=False)
+        ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+        ax.set_xlabel("Principal component")
+        ax.set_ylabel("Share of feature variance")
+        ax.set_title("Variance explained by principal components")
+        ax.legend(loc="center right")
+        return _finish(fig, path)
+
+
+def plot_signed_bars(values, labels, title, xlabel, sort=True, highlight=None, highlight_label=None,
+                     reference=None, path=None):
+    """
+    Horizontal bars of signed values (e.g. correlations), first item at the top.
+
+    Colors: blue for positive, red for negative. If `highlight` (bool array) is given, colors
+    instead mark highlighted (dark blue) vs. not (light blue). `reference=(value, label)` adds a
+    dashed vertical line, e.g. a benchmark correlation.
+    """
+    values = np.asarray(values, dtype=float)
+    labels = list(labels)
+    if sort:
+        order = np.argsort(-np.abs(values))
+        values, labels = values[order], [labels[i] for i in order]
+        if highlight is not None:
+            highlight = np.asarray(highlight)[order]
+
+    if highlight is not None:
+        colors = [SERIES_1 if h else MUTED for h in highlight]
+        legend = [(SERIES_1, highlight_label), (MUTED, "not " + highlight_label)]
+    else:
+        colors = [SERIES_1 if v >= 0 else NEGATIVE for v in values]
+        legend = [(SERIES_1, "positive"), (NEGATIVE, "negative")]
+        legend = [item for item in legend if item[0] in colors]
+
+    with plt.rc_context(STYLE):
+        fig, ax = plt.subplots(figsize=(8, 0.3 * len(values) + 1.4))
+        y = np.arange(len(values))[::-1]
+        ax.barh(y, values, color=colors, height=0.7)
+        ax.set_yticks(y, labels)
+        ax.axvline(0, color=AXIS, linewidth=1)
+        if reference is not None:
+            ax.axvline(reference[0], color=INK_SECONDARY, linestyle="--", linewidth=1)
+            legend.append((None, reference[1]))
+        ax.grid(axis="y", visible=False)
+        ax.tick_params(axis="y", length=0)
+        ax.set_xlabel(xlabel)
+        ax.set_title(title)
+
+        handles = [plt.Line2D([], [], color=INK_SECONDARY, linestyle="--") if c is None
+                   else plt.Rectangle((0, 0), 1, 1, color=c) for c, _ in legend]
+        # Legend below the axes so it never covers bars
+        ax.legend(handles, [l for _, l in legend], loc="upper left", bbox_to_anchor=(0, -0.09 - 0.6 / len(values)),
+                  ncol=len(legend), borderaxespad=0)
+        return _finish(fig, path)
+
+
+def plot_pc_loadings(loadings, pcs, r_values, top_n=10, path=None):
+    """
+    Small multiples: for each PC in `pcs`, the `top_n` features with the largest |loading|.
+    `loadings` is a DataFrame [features, PCs]; `r_values` gives each PC's correlation with the target.
+    """
+    with plt.rc_context(STYLE):
+        fig, axes = plt.subplots(1, len(pcs), figsize=(4.2 * len(pcs), 0.32 * top_n + 1.6))
+        axes = np.atleast_1d(axes)
+        lim = max(loadings[pc].abs().max() for pc in pcs) * 1.1
+        for ax, pc, r in zip(axes, pcs, r_values):
+            col = loadings[pc]
+            top = col.reindex(col.abs().sort_values(ascending=False).index)[:top_n]
+            y = np.arange(len(top))[::-1]
+            ax.barh(y, top.values, color=[SERIES_1 if v >= 0 else NEGATIVE for v in top.values], height=0.7)
+            ax.set_yticks(y, top.index)
+            ax.axvline(0, color=AXIS, linewidth=1)
+            ax.set_xlim(-lim, lim)
+            ax.grid(axis="y", visible=False)
+            ax.tick_params(axis="y", length=0)
+            ax.set_title(f"{pc}  (r = {r:.2f} with OBP)", fontsize=11)
+            ax.set_xlabel("Loading")
+        handles = [plt.Rectangle((0, 0), 1, 1, color=SERIES_1), plt.Rectangle((0, 0), 1, 1, color=NEGATIVE)]
+        fig.legend(handles, ["higher value → higher OBP along this PC", "higher value → lower OBP along this PC"],
+                   loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.04))
+        fig.suptitle("Top feature loadings on the PCs most correlated with next-season OBP",
+                     x=0.01, ha="left", fontweight="semibold", color=INK_PRIMARY)
+        fig.tight_layout()
         return _finish(fig, path)
