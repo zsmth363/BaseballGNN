@@ -36,6 +36,7 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 | `train` | config options (below) | `pipeline.train` [09.4] |
 | `test` | `--run DIR` (default: latest run with a checkpoint), `--show` | `pipeline.test` [09.5] |
 | `pipeline` | config options, `--with-data`, `--show` | optional fetch + preprocess, then train, then test on the new run |
+| `feature-pca` | `--config`, `--seasons YEAR...`, `--top-n`, `--n-pcs`, `--out-dir` | `feature_analysis.analyze` [11.6]; seasons default to the config's train seasons |
 
 **Config options** (on `train` and `pipeline`, added by `_add_config_args`):
 

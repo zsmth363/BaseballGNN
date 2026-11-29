@@ -5,6 +5,7 @@
     baseball-gnn train [options]        train a model into runs/<name>/
     baseball-gnn test [--run DIR]       evaluate a trained run (default: latest)
     baseball-gnn pipeline [options]     train then test (optionally fetch + preprocess first)
+    baseball-gnn feature-pca [options]  PCA of batter features vs next-season OBP
 
 `python -m baseball_gnn ...` works the same way.
 """
@@ -83,6 +84,21 @@ def cmd_pipeline(args):
     test(run_dir, show=args.show)
 
 
+def cmd_feature_pca(args):
+    from baseball_gnn.feature_analysis import analyze
+    from baseball_gnn.paths import ANALYSIS_DIR
+    seasons = args.seasons or load_config(args.config).data.train_seasons
+    out_dir = args.out_dir or ANALYSIS_DIR / "feature_pca"
+    res = analyze(seasons, out_dir, top_n=args.top_n, n_pcs_plot=args.n_pcs)
+    print(f"Samples: {res['n_samples']} batter-seasons from {', '.join(res['seasons'])}")
+    print(f"PCs for 80% / 90% variance: {res['pcs_for_80pct_variance']} / {res['pcs_for_90pct_variance']}")
+    print(f"PCs significantly correlated with next-season OBP: {', '.join(res['significant_pcs']) or 'none'}")
+    print("Most OBP-correlated PCs: " + ", ".join(f"{pc} (r={r})" for pc, r in res["most_target_correlated_pcs"].items()))
+    print("Top features by |r|: " + ", ".join(f"{f} ({r:+})" for f, r in list(res["top_features_by_abs_r"].items())[:8]))
+    print(f"Reference: current-season OBP r = {res['current_season_obp_r']}")
+    print(f"Saved tables, figures, and summary.md to {out_dir}")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="baseball-gnn", description="Baseball GNN: next-season OBP prediction.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -104,6 +120,14 @@ def build_parser():
     p.add_argument("--with-data", action="store_true", help="run fetch and preprocess first")
     p.add_argument("--show", action="store_true", help="also open the test figures in windows")
     p.set_defaults(func=cmd_pipeline)
+
+    p = sub.add_parser("feature-pca", help="PCA of batter features vs next-season OBP")
+    p.add_argument("--config", type=Path, help="take train seasons from this config (default: configs/default.toml)")
+    p.add_argument("--seasons", nargs="+", metavar="YEAR", help="feature seasons to pool (overrides --config)")
+    p.add_argument("--top-n", type=int, default=20, help="features shown in the correlation chart (default 20)")
+    p.add_argument("--n-pcs", type=int, default=20, help="PCs shown in the variance/correlation charts (default 20)")
+    p.add_argument("--out-dir", type=Path, help="output directory (default: analysis/feature_pca/)")
+    p.set_defaults(func=cmd_feature_pca)
 
     return parser
 

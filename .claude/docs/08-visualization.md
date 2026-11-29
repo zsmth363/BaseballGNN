@@ -6,6 +6,9 @@
 - 08.3 `plot_pred_vs_true(y_true, y_pred, baseline_mse=None, title=..., path=None)`
 - 08.4 `plot_pca(points_2d, values, title, xlabel="PC1", ylabel="PC2", colorbar_label="Next-season OBP", path=None)`
 - 08.5 `plot_feature_importance(importances, feature_names, top_n=20, path=None)`
+- 08.6 `plot_explained_variance(explained, cumulative, path=None)`
+- 08.7 `plot_signed_bars(values, labels, title, xlabel, sort=True, highlight=None, highlight_label=None, reference=None, path=None)`
+- 08.8 `plot_pc_loadings(loadings, pcs, r_values, top_n=10, path=None)`
 
 ---
 
@@ -28,6 +31,8 @@
 | `GRID` | `#e7e7e7` | gridlines |
 | `AXIS` | `#c2c2c2` | spines, zero line |
 | `SURFACE` | `#ffffff` | background, marker edge ring |
+| `NEGATIVE` | `#ec4647` (red) | negative pole for signed values (blue is positive) |
+| `MUTED` | `#9dc8f7` (light blue) | de-emphasized bars (e.g. not significant) |
 | `SEQUENTIAL` | colormap, light blue `#cce3fd` → dark blue `#0e3d7e` | continuous values (OBP) |
 
 `STYLE` is the rc dict: left-aligned semibold titles, no top/right spines, light grid below data,
@@ -62,3 +67,29 @@ corner annotation shows `n`, the model MSE, and the baseline MSE if given.
 
 Horizontal bars of the `top_n` largest importances, with the largest at the top and a zero line.
 `feature_names[i]` labels `importances[i]`. Use `get_batter_feature_names` [07.4].
+
+## 08.6 `plot_explained_variance(explained, cumulative, path=None)`
+
+Bars show each PC's share of variance and an orange line shows the cumulative share. Both use one
+0–100% axis; it is not a dual-axis chart. Dashed reference lines mark 80% and 90%, and the legend
+entry for the cumulative line states its final value.
+
+## 08.7 `plot_signed_bars(values, labels, title, xlabel, sort=True, highlight=None, highlight_label=None, reference=None, path=None)`
+
+Horizontal bars, with the first item at the top.
+
+| Arg | Meaning |
+|---|---|
+| `sort` | if True, order by |value| descending; if False, keep the given order |
+| `highlight` | optional bool array. When given, bar colors mean highlighted (blue) vs. not (light blue), labeled `highlight_label` / `"not " + highlight_label` |
+| `reference` | optional `(value, label)` that draws a dashed vertical line |
+
+Without `highlight`, colors encode sign: blue is positive, red is negative. Bar direction also
+shows the sign, so color is never the only cue. The legend sits below the axes so it never covers
+bars.
+
+## 08.8 `plot_pc_loadings(loadings, pcs, r_values, top_n=10, path=None)`
+
+Small multiples, one panel per PC in `pcs`. Each panel shows the `top_n` features by |loading| and
+is titled with that PC's r with the target. All panels share the same x-limits. `loadings` is a
+DataFrame `[features, PCs]`.
