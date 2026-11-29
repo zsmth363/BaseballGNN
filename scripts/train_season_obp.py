@@ -1,16 +1,21 @@
-"""Train SeasonOBPModel and plot predicted vs. true batter OBP on the test season."""
+"""Train SeasonOBPModel, then save loss, prediction, PCA, and feature-importance figures."""
+import argparse
+from pathlib import Path
+
 import torch
 import matplotlib.pyplot as plt
 
+from baseball_gnn.analysis import feature_embd_analysis, permutation_importance, get_batter_feature_names
 from baseball_gnn.config import (PITCHING_DIM, BATTING_DIM,
                                  TRAIN_SEASONS, VAL_SEASON, TEST_SEASON)
 from baseball_gnn.data.hetero_dataset import load_all_data, scale_graph_features
 from baseball_gnn.models import SeasonOBPModel
-from baseball_gnn.paths import GNN_DATA_DIR
+from baseball_gnn.paths import GNN_DATA_DIR, FIGURES_DIR
 from baseball_gnn.training import train_one_epoch, eval_epoch, get_batter_predictions
+from baseball_gnn.visualization import plot_loss_curves, plot_pred_vs_true, plot_feature_importance
 
 
-def main():
+def main(args):
 
     train_graph, val_graph, test_graph, pmapping, bmapping = load_all_data(GNN_DATA_DIR, TRAIN_SEASONS, VAL_SEASON, TEST_SEASON)
     pmap_inv = {v: k for k, v in pmapping.items()}
@@ -45,20 +50,34 @@ def main():
         val_losses.append(val_loss)
 
     pred_test, true_test = get_batter_predictions(model, test_graph, device)
+    test_baseline = ((true_test - global_mean) ** 2).mean()
 
-    plt.figure(figsize=(6, 6))
-    plt.scatter(true_test, pred_test, alpha=0.5, s=20)
-    plt.plot([0, 1],
-            [0, 1],
-            color="red", linestyle="--", linewidth=1)
-    plt.xlim([0,0.4])
-    plt.ylim([0,0.4])
+    # ---- Figures ----
+    out_dir = args.out_dir
+    plot_loss_curves(train_losses, val_losses, baseline_mse=mse_baseline,
+                     path=out_dir / "loss_curves.png")
+    plot_pred_vs_true(true_test, pred_test, baseline_mse=test_baseline,
+                      title=f"Predicted vs true OBP ({TEST_SEASON} features → {int(TEST_SEASON) + 1} OBP)",
+                      path=out_dir / "pred_vs_true_test.png")
+    feature_embd_analysis(model, test_graph, device, out_dir=out_dir)
 
-    plt.xlabel("True Batter OBP")
-    plt.ylabel("Predicted Batter OBP")
-    plt.title("Predicted vs True Batter OBP")
-    plt.grid(True)
-    plt.show()
+    importances = permutation_importance(model, test_graph, device)
+    feature_names = get_batter_feature_names(GNN_DATA_DIR, TEST_SEASON)
+    plot_feature_importance(importances, feature_names, top_n=20,
+                            path=out_dir / "feature_importance.png")
+    print(f"Saved figures to {out_dir}")
+
+    if args.show:
+        plt.show()
+    plt.close("all")
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--show", action="store_true", help="also open the figures in windows")
+    parser.add_argument("--out-dir", type=Path, default=FIGURES_DIR, help="where to save figures")
+    return parser.parse_args()
+
 
 if __name__ == '__main__':
-    main()
+    main(parse_args())

@@ -1,12 +1,14 @@
 """Post-training analysis: embeddings, PCA plots, permutation importance."""
 import os
+from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
 import torch.nn.functional as F
 from sklearn.decomposition import PCA
+
+from baseball_gnn.visualization import plot_pca
 
 
 @torch.no_grad()
@@ -20,41 +22,35 @@ def get_batter_embeddings(model, graph, device):
 
     return emb[mask].cpu().numpy(), mask.cpu().numpy()
 
-def feature_embd_analysis(model,graph,device):
+def feature_embd_analysis(model, graph, device, out_dir=None):
+    """
+    PCA of learned batter embeddings and of raw batter features, colored by target OBP.
+    Returns (embedding_fig, raw_fig). Saves both to out_dir if given.
+    """
     batter_emb, mask = get_batter_embeddings(model,graph,device)
     pca = PCA(n_components=2)
     emb_2d = pca.fit_transform(batter_emb)
 
     true_obp = graph["batter"].y[graph["batter"].mask.bool()].cpu().numpy()
 
-    plt.figure(figsize=(7,6))
-    sc = plt.scatter(
-        emb_2d[:,0], emb_2d[:,1],
-        c=true_obp, cmap="viridis", s=25, alpha=0.7
+    emb_fig = plot_pca(
+        emb_2d, true_obp,
+        title="PCA of learned batter embeddings",
+        path=None if out_dir is None else Path(out_dir) / "pca_embeddings.png",
     )
-    plt.colorbar(sc, label="True OBP")
-    plt.xlabel("PC1")
-    plt.ylabel("PC2")
-    plt.title("PCA of Learned Batter Embeddings (colored by OBP)")
-    plt.grid(True)
-    plt.show()
 
     raw_feats = graph["batter"].x[graph["batter"].mask.bool()].cpu().numpy()
 
     pca_raw = PCA(n_components=2)
     raw_2d = pca_raw.fit_transform(raw_feats)
 
-    plt.figure(figsize=(7,6))
-    sc = plt.scatter(
-        raw_2d[:,0], raw_2d[:,1],
-        c=true_obp, cmap="viridis", s=25, alpha=0.7
+    raw_fig = plot_pca(
+        raw_2d, true_obp,
+        title="PCA of raw batter features",
+        xlabel="PC1 (raw)", ylabel="PC2 (raw)",
+        path=None if out_dir is None else Path(out_dir) / "pca_raw_features.png",
     )
-    plt.colorbar(sc, label="True OBP")
-    plt.xlabel("PC1 (raw)")
-    plt.ylabel("PC2 (raw)")
-    plt.title("PCA of Raw Batter Features")
-    plt.grid(True)
-    plt.show()
+    return emb_fig, raw_fig
 
 
 @torch.no_grad()
