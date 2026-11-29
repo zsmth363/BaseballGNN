@@ -12,9 +12,6 @@ class PitchData():
         if not isinstance(dataframe, pd.DataFrame):
             raise TypeError("Input must be a pandas DataFrame.")
         self.df = dataframe
-    
-    def __getattribute__(self, name):
-        pass
 
     def get_data_by_pitcher(self,pitcher_id):
         pass
