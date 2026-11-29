@@ -38,8 +38,8 @@ SeasonOBPModel(num_pitchers, num_batters, pitcher_in, batter_in,
 |---|---|---|
 | `num_pitchers` | int | `len(pmapping)` |
 | `num_batters` | int | `len(bmapping)` |
-| `pitcher_in` | int | pitcher feature width (76) |
-| `batter_in` | int | batter feature width (89, or 90 with current OBP); `build_model` reads it from the graph |
+| `pitcher_in` | int | pitcher feature width (97) |
+| `batter_in` | int | batter feature width (78, or 79 with current OBP); `build_model` reads it from the graph |
 | `embed_dim` | int | size of the learned per-player embedding; **0 disables embeddings** |
 | `hidden` | int | conv and MLP width |
 | `num_layers` | int | number of `HeteroConv` layers; **0 = no message passing** (an MLP on batter features) |

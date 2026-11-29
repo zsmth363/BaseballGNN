@@ -137,10 +137,10 @@ draws stadium outlines, spray charts, strike zones, and team scatter plots **[PB
 ### Caveats and BaseballGNN usage → [PB11]
 Bugs found while reading: run-value leaderboards always raise, `player_search_list` breaks on
 pandas ≥ 2, `statcast_pitcher` asserts instead of defaulting dates, and a few more **[PB11.1]**. BaseballGNN
-calls only `cache.enable`, `batting_stats(season, qual=50)`, `pitching_stats(season, qual=50)`, and
-`playerid_reverse_lookup(ids, key_type="fangraphs")`. The commented-out code also uses `statcast` **[PB11.2]**.
-**The season CSVs in `data/` are qualified-only (PA ≥ ~502, IP ≥ ~162), not ≥ 50.** They were fetched without
-`qual`, according to the pybaseball cache records. `preprocess` now enforces the 50 PA / 50 IP pool, but a re-fetch is blocked by a FanGraphs 403 [02.5]. That and other data-quality notes are in **[PB11.3]**.
+now uses pybaseball only for `cache.enable` and the bWAR files (`bwar_bat` / `bwar_pitch`). Its season tables come from the MLB Stats API
+and Baseball Savant directly. `playerid_reverse_lookup` remains for legacy FanGraphs tables **[PB11.2]**. The old FanGraphs tables
+were qualified-only (fetched without `qual`), and FanGraphs now blocks scripts (403 / CAPTCHA), hence the switch [02.5, 02.6].
+Data-quality notes are in **[PB11.3]**.
 
 ## Quick reference
 

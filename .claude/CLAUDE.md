@@ -18,7 +18,7 @@ Search a doc for its section number to jump straight there.
 | Doc | Covers |
 |---|---|
 | [01-config-and-paths.md](docs/01-config-and-paths.md) | `paths.py`, `config.py`, `pyproject.toml`, `.gitignore` |
-| [02-data-fetch.md](docs/02-data-fetch.md) | `data/fetch.py` (downloading raw season stats) |
+| [02-data-fetch.md](docs/02-data-fetch.md) | `data/fetch.py`, `data/sources.py` (Stats API, Savant, bWAR season tables; column sources) |
 | [03-preprocessing.md](docs/03-preprocessing.md) | `data/preprocessing.py` (ID mapping, matchup OBP edges) |
 | [04-hetero-dataset.md](docs/04-hetero-dataset.md) | `data/hetero_dataset.py` (graph construction), data file formats |
 | [05-models.md](docs/05-models.md) | `models/` (three GNN classes) |
@@ -38,7 +38,8 @@ src/baseball_gnn/
   paths.py            all filesystem paths, resolved from the package location
   config.py           feature field lists, feature dims, default season split
   data/
-    fetch.py          pybaseball -> data/{season}_{pitching,batting}_data.csv
+    fetch.py          season tables -> data/{season}_{pitching,batting}_data.csv
+    sources.py        MLB Stats API + Baseball Savant + bWAR downloads and derived stats
     preprocessing.py  MLBAM ID mapping + pitcher-vs-batter OBP edge building
     hetero_dataset.py build PyG HeteroData train/val/test graphs from data/gnn_data_long/
   models/             OBPGraphModel, OBPGraphModelWithEmbeddings, SeasonOBPModel
@@ -62,23 +63,24 @@ runs/, analysis/, logs/  generated output (gitignored); figures/ is a leftover f
 ### Configuration and paths → [01]
 `paths.py` defines `ROOT`, `DATA_DIR`, `GNN_DATA_DIR`, `ID_MAP_DIR`, `LOG_DIR`, `CONFIG_DIR`,
 `RUNS_DIR`, `ANALYSIS_DIR`, all derived from `Path(__file__)`, so code works from any working directory **[01.1]**.
-`config.py` holds `PITCHING_FIELDS` (77) and `BATTING_FIELDS` (91) as tuples, the model input
-sizes `PITCHING_DIM = 76` and `BATTING_DIM = 89` computed from them **[01.2]**. Never hardcode a path
+`config.py` holds `PITCHING_FIELDS` (98) and `BATTING_FIELDS` (80) as tuples (with `ID` first), the model input
+sizes `PITCHING_DIM = 97` and `BATTING_DIM = 78` computed from them **[01.2]**. Never hardcode a path
 or a feature size; import these. `MIN_PA` / `MIN_IP` (50) define the player pool **[03.7]**. Settings you might vary between experiments (seasons, epochs,
 lr, model sizes, seed) live in the run config instead **[09.3]**.
 
 ### Data fetching → [02]
-`data/fetch.py` downloads FanGraphs season stats via `pybaseball.pitching_stats` /
-`batting_stats` with `qual=MIN_IP` / `MIN_PA` (50, from `config.py`) for 2015–2025 into `data/`, writing only after
-every season downloads **[02.2]**. **The raw tables in `data/` are still qualified-only** (≈502 PA / 162 IP), and FanGraphs
-currently returns 403 to pybaseball, so they can't be re-fetched yet **[02.5]**. Pitch-level Statcast
+`data/fetch.py` (`baseball-gnn fetch`, about 25 s) builds season tables for 2015–2025 with `data/sources.py`. Sources: the **MLB Stats API**
+(standard lines), **Baseball Savant** custom leaderboards (plate discipline, batted ball, expected stats, sprint speed,
+pitch arsenal), and **Baseball-Reference bWAR** (via `pybaseball.bwar_bat/bwar_pitch`). All use MLBAM IDs, and none needs a key.
+It writes only the pool (PA ≥ `MIN_PA`, IP ≥ `MIN_IP`), and only after every season downloads **[02.2, 02.6]**. The columns were checked
+against the old FanGraphs data **[02.7]**. FanGraphs is no longer used: it blocks scripts (403 / CAPTCHA), and the old tables were qualified-only **[02.5]**. Pitch-level Statcast
 download code exists but is commented out **[02.3]**.
 
 ### Preprocessing → [03]
 `data/preprocessing.py` (`baseball-gnn preprocess`, about a minute) writes `data/gnn_data_long/` **[03.1]**. It filters each
 season to the **player pool**: PA ≥ `MIN_PA` and IP ≥ `MIN_IP` (`config.py`, 50; `--min-pa`/`--min-ip`). It warns when the raw tables
-are more restrictive than that, and records the pool in `pool.json` **[03.7]**. It maps FanGraphs IDs to MLBAM IDs and drops players
-with no match (`GNN_data_preprocess`, `fetch_id_map`) **[03.2–03.3]**, and fills blank features (0 for pitch-usage shares, median otherwise) **[03.5]**.
+are more restrictive than that, and records the pool in `pool.json` **[03.7]**. It keeps the MLBAM `ID` and drops players without one
+(`GNN_data_preprocess`; legacy FanGraphs `IDfg` tables are mapped via `fetch_id_map`) **[03.2–03.3]**, and fills blank features (0 for pitch-usage shares, median otherwise) **[03.5]**.
 It builds matchup edges `(pitcher, obp, batter)` from pitch-level data by computing each pair's OBP over
 their plate appearances (`create_edge_tuples`, vectorized) **[03.4]**.
 
@@ -140,12 +142,12 @@ layout is in **[09.7]**.
 
 ### Feature analysis → [11]
 `baseball-gnn feature-pca` pools batter-seasons, with features from season *s* and OBP from *s+1*.
-It runs PCA on the 89 standardized batter features, drops near-zero-variance components that come
+It runs PCA on the standardized batter features, drops near-zero-variance components that come
 from identities like H = 1B+2B+3B+HR **[11.3]**, correlates each PC with the target **[11.4]**,
 and cross-checks with per-feature correlations **[11.5]**. It writes CSVs, a `summary.md`, and
 five figures to `analysis/feature_pca/` **[11.7]**. Findings: plate discipline (PC3), playing
 time (PC1), and power (PC2) track next-season OBP. Current-season OBP (r 0.51) beats every model
-input. The 2020 short season distorts counting stats **[11.8]**.
+input. The 2020 short season distorts counting stats **[11.8]**. These findings are on the old FanGraphs features.
 
 ### Evaluation → [12]
 `evaluation.py` fits two non-graph references on the same labeled training batter-seasons: `linear`
@@ -160,7 +162,9 @@ labels, small regularized GNN, early stopping) the model beats predicting the me
 but only ties a one-variable linear regression on current OBP **[10.6]**. Over 5 seeds with bootstrap
 intervals it ties both linear and ridge; ridge is the stronger reference on validation, and 84 test
 batters make intervals ≈ ±0.00012 **[10.7]**. Earlier setups and the
-feature experiment are in **[10.3]**, **[10.5]**.
+feature experiment are in **[10.3]**, **[10.5]**. **All of that is on the old qualified FanGraphs data.** On the current data
+(MLB sources, PA/IP ≥ 50, 420 test batters), the default config underfits. With lr 1e-2 the MLP significantly beats linear and ties
+ridge, while the GNN trails ridge; re-tuning is open **[10.8]**.
 
 ## Common commands
 
@@ -175,7 +179,7 @@ baseball-gnn pipeline --current-obp --per-pa-rates --name both-s42   # feature o
 baseball-gnn compare                      # all tested runs vs the baseline, grouped by variant
 baseball-gnn pipeline --seeds 42 1 2 3 4 --name X   # one run per seed + pooled bootstrap vs references
 baseball-gnn pipeline --num-layers 1 --hidden 32 --dropout 0.3 --name try1   # hyperparameters
-baseball-gnn fetch                        # re-download season stats, PA/IP >= 50 (currently 403s, [02.5])
+baseball-gnn fetch                        # re-download season stats (Stats API + Savant + bWAR), PA/IP >= 50
 baseball-gnn preprocess --min-pa 100      # rebuild data/gnn_data_long/ for a player pool
 ```
 

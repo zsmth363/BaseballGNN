@@ -28,16 +28,17 @@
 
 ## PB11.2 Every pybaseball call in BaseballGNN
 
+Since 2026-11-29, BaseballGNN gets its season tables from the MLB Stats API and Baseball Savant directly (`data/sources.py`, [02.6]),
+not from FanGraphs. pybaseball is used only for:
+
 | BaseballGNN location | Call | Notes |
 |---|---|---|
 | `data/fetch.py` (module import) | `pb.cache.enable()` | turns caching on persistently for the machine [PB08.1] |
-| `data/fetch.py: main()` | `pb.pitching_stats(season, qual=min_ip)` for 2015–2025 → `data/{season}_pitching_data.csv` | `qual` = **min IP** (`config.MIN_IP` = 50) [PB02.2] |
-| `data/fetch.py: main()` | `pb.batting_stats(season, qual=min_pa)` → `data/{season}_batting_data.csv` | `qual` = **min PA** (`config.MIN_PA` = 50). Writes only after every season downloads [02.2] |
+| `data/sources.py: bwar_tables` | `pb.bwar_bat(return_all=True)`, `pb.bwar_pitch(return_all=True)` | Baseball-Reference `war_daily_*.txt`, all seasons in one file each, through `BRefSession` [PB05.1, PB05.3] |
+| `data/preprocessing.py: fetch_id_map` | `pb.playerid_reverse_lookup(ids, key_type="fangraphs")` | only for legacy FanGraphs tables with `IDfg` [03.3] |
 | `data/fetch.py` (commented out) | `pb.statcast(f"{season}-01-01", f"{season}-12-31")` | would pull every pitch, including spring training and postseason [PB03.1] |
-| `data/preprocessing.py: fetch_id_map` | `pb.playerid_reverse_lookup(fg_ids, key_type="fangraphs")` | `IDfg` → `key_mlbam` [PB06.3] |
 
-Installed version: PyPI 2.2.7 in `.venv`, which differs from the clone [PB01.4]. The FanGraphs and
-reverse-lookup code paths used here are the same in both.
+Before that date, `fetch` called `pb.batting_stats` / `pb.pitching_stats` (FanGraphs) [02.5].
 
 ## PB11.3 Data-quality notes for the OBP model
 
@@ -48,8 +49,8 @@ reverse-lookup code paths used here are the same in both.
    (pitching 2015) used `qual=50`. `fetch.py` as it is now would produce tables several times larger. The
    qualified-only data likely contributes to the small labeled set ("84 test batters" [10.7]).
    Re-running `baseball-gnn fetch` re-downloads, because the cache entries expired on 2025-12-09 [PB08.7].
-   **Status (2026-11-29):** `preprocess` now enforces PA/IP ≥ 50 itself and warns about qualified-only input [03.7].
-   But the re-fetch fails: FanGraphs returns **HTTP 403** to the PyPI 2.2.7 scraper (#12 in PB11.1), so the raw tables are still qualified-only [02.5].
+   **Resolved (2026-11-29):** FanGraphs returns HTTP 403 to the scraper and puts its JSON API behind a CAPTCHA. So `fetch` now uses the
+   MLB Stats API, Savant, and bWAR, with a PA/IP ≥ 50 pool [02.6, 03.7].
 2. **Players traded mid-season** appear once in FanGraphs with `Team = "- - -"` (combined line). That is what
    you want for season features. Lahman and bref range stats split them by stint instead.
 3. **ID mapping gaps**: `playerid_reverse_lookup` silently drops FanGraphs IDs not in the Chadwick register,

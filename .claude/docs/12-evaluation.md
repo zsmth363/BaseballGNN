@@ -90,7 +90,7 @@ negative = model better. `p_better` is the share of replicates with `diff < 0`.
 - **A model "beats" a reference only if the pooled CI upper bound is below 0** (`sig_beats_<ref>`).
   `beats_<ref>` (point estimate lower) and the per-seed count are shown, but they don't count as
   evidence on their own.
-- The test season has **84 batters**, so the 95% interval is about ±0.00012 wide. That is about 17% of
+- (Old data) The test season had **84 batters**; with the current PA ≥ 50 pool it has 420 [10.8], so the 95% interval is about ±0.00012 wide. That is about 17% of
   the reference MSE (0.00068), so a model needs roughly 0.00056 to beat the references significantly.
   See [10.7].
 - Ridge is the stronger reference on validation (0.00058 vs. 0.00074 for linear), though they tie on
