@@ -10,12 +10,10 @@ def train_one_epoch(model, data, optimizer, device):
     optimizer.zero_grad()
 
     x_dict = model(data)
-    pred= model.predict_batter_OBP(x_dict)
+    pred = model.predict_batter_OBP(x_dict)
 
     y_true = data["batter"].y
     mask = data["batter"].mask
-
-    pred = model.predict_batter_OBP(x_dict)
 
     loss = F.mse_loss(pred[mask==1], y_true[mask==1])
 
@@ -33,8 +31,10 @@ def eval_epoch(model, data, device):
     pred = model.predict_batter_OBP(x_dict)
 
     y = data["batter"].y.float().to(device)
+    mask = data["batter"].mask == 1  # only batters with a real target
+
+    y, pred = y[mask], pred[mask]
     loss = F.mse_loss(pred, y)
-    
 
     return loss.item(),y,pred
 

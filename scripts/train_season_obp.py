@@ -16,8 +16,9 @@ def main():
     pmap_inv = {v: k for k, v in pmapping.items()}
     bmap_inv = {v: k for k, v in bmapping.items()}
 
-    y_train = train_graph["batter"].y.cpu().numpy()
-    y_val   = val_graph["batter"].y.cpu().numpy()
+    # Only batters with a real target (zero-filled entries would skew the baseline)
+    y_train = train_graph["batter"].y[train_graph["batter"].mask == 1].cpu().numpy()
+    y_val   = val_graph["batter"].y[val_graph["batter"].mask == 1].cpu().numpy()
 
     global_mean = y_train.mean()
 
