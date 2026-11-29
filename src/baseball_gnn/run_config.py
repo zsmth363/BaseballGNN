@@ -16,6 +16,12 @@ class DataConfig:
 
 
 @dataclass
+class FeatureConfig:
+    include_current_obp: bool = False   # keep this season's OBP as a batter feature
+    per_pa_rates: bool = False          # convert batter counting stats to per-PA rates
+
+
+@dataclass
 class ModelConfig:
     embed_dim: int = 16
     hidden: int = 64
@@ -37,6 +43,7 @@ class EvaluationConfig:
 class RunConfig:
     seed: int = 42
     data: DataConfig = field(default_factory=DataConfig)
+    features: FeatureConfig = field(default_factory=FeatureConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     training: TrainingConfig = field(default_factory=TrainingConfig)
     evaluation: EvaluationConfig = field(default_factory=EvaluationConfig)
@@ -51,6 +58,7 @@ class RunConfig:
         return cls(
             seed=d.pop("seed", 42),
             data=DataConfig(**d.pop("data", {})),
+            features=FeatureConfig(**d.pop("features", {})),
             model=ModelConfig(**d.pop("model", {})),
             training=TrainingConfig(**d.pop("training", {})),
             evaluation=EvaluationConfig(**d.pop("evaluation", {})),

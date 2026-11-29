@@ -5,6 +5,7 @@
 - 10.2 Known modeling caveats
 - 10.3 Current results
 - 10.4 Open work / ideas
+- 10.5 Batter feature experiment (current OBP, per-PA rates)
 
 ---
 
@@ -58,11 +59,38 @@ highly, which suggests noise rather than real signal.
 
 - Use `baseball-gnn feature-pca` [11] to guide feature selection: plate discipline (BB/K, BB%,
   O-Swing%), value (wOBA, wRAA, WPA/LI), and power (ISO, HR/FB) carry the signal.
-- Add current-season OBP (and similar rate stats) back as batter features. This changes
-  `BATTING_DIM`; update `config.py` [01.2].
-- Label every training season (each season *s* graph with an *s+1* target) instead of only the last.
+- ~~Add current-season OBP and per-PA rates~~ Done as config options [04.11]. They help, but not enough [10.5].
+- **Fix the model and training setup first.** A one-variable linear regression beats the GNN by a
+  wide margin on the same labels [10.5]. Candidates: far fewer parameters (hidden 64 + per-player
+  embeddings on 83 labels), weight decay or dropout, early stopping on validation, and a linear or
+  MLP baseline in `test` metrics so every run is compared against it.
+- Label every training season (7x the labels) (each season *s* graph with an *s+1* target) instead of only the last.
 - Use season *s* edges (or none) to remove target-season information.
 - Regularization or early stopping against validation; fit the scaler on masked rows only.
 - Edge-level training loop for the matchup models [05.3–05.4].
 - Re-enable and fix the preprocessing writes [03.1] and the Statcast download [02.3] so data can be
   regenerated from scratch.
+
+## 10.5 Batter feature experiment (current OBP, per-PA rates)
+
+Run 2026-11-29 on the `batter-features` branch, default split, 149 epochs, seeds 42/1/2/3/4, compared with
+`baseball-gnn compare` [09.8]. Run names are `base-*`, `obp-*`, `rates-*`, `both-*` under `runs/`;
+the tables are in `analysis/feature_variants*.csv` (gitignored).
+
+| Variant | Mean test MSE (± std) | vs. baseline (0.00089) | Seeds beating baseline |
+|---|---|---|---|
+| default (89 features) | 0.00156 ± 0.00064 | 1.76× | 0 / 5 |
+| `--per-pa-rates` | 0.00139 ± 0.00060 | 1.57× | 1 / 5 |
+| `--current-obp` | 0.00110 ± 0.00021 | 1.24× | 0 / 5 |
+| both | **0.00108 ± 0.00020** | 1.22× | 0 / 5 |
+
+- Current-season OBP lowers mean test MSE by about 30% and cuts the variation between seeds about 3×.
+- Per-PA rates alone help a little and stay noisy. Combined with current OBP they add almost nothing,
+  which is expected: 2020 is a training season, but only 2021 features feed the training labels [04.3].
+- No variant reliably beats predicting the training mean. The one rates run that did (seed 3) is
+  within seed noise.
+
+**Reference (not a GNN):** an ordinary least-squares fit of next-season OBP on current-season OBP
+alone, trained on the same 83 batters (2021 → 2022), gets test MSE **0.00061**, i.e. 0.69× the
+baseline (slope 0.58: regression toward the mean). Pooled over 2015–2021 (585 batters) it gets
+0.00068. The information is in the inputs; the GNN setup is what fails to use it [10.4].

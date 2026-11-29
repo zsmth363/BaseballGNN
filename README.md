@@ -41,6 +41,8 @@ docs/                 project write-ups
 baseball-gnn pipeline                        # train + test with configs/default.toml
 baseball-gnn train --name exp1 --epochs 300  # train only; any config value can be overridden
 baseball-gnn test --run runs/exp1            # evaluate a run (default: latest)
+baseball-gnn pipeline --current-obp --per-pa-rates   # batter feature options
+baseball-gnn compare                         # compare tested runs against the baseline
 baseball-gnn feature-pca                     # PCA of batter features vs next-season OBP
 baseball-gnn fetch                           # re-download raw season stats
 baseball-gnn preprocess                      # rebuild model input CSVs

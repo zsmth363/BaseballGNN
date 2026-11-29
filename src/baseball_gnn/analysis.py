@@ -1,13 +1,12 @@
 """Post-training analysis: embeddings, PCA plots, permutation importance."""
-import os
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import torch
 import torch.nn.functional as F
 from sklearn.decomposition import PCA
 
+from baseball_gnn.data.hetero_dataset import batter_feature_names
 from baseball_gnn.visualization import plot_pca
 
 
@@ -82,21 +81,9 @@ def permutation_importance(model, graph, device):
 
     return np.array(importances)
 
-def get_batter_feature_names(path, season):
+def get_batter_feature_names(path, season, features=None):
     """
-    Returns the batter feature names in the SAME order
-    as used to build batter.x
+    Returns the batter feature names in the SAME order as used to build batter.x,
+    for the given feature options (see hetero_dataset.batter_feature_frame).
     """
-    batting_files = [
-        os.path.join(path, f)
-        for f in os.listdir(path)
-        if season in f and "batting" in f
-    ]
-
-    if not batting_files:
-        raise RuntimeError(f"No batting files found for season {season}")
-
-    df = pd.read_csv(batting_files[0])
-
-    feature_names = [c for c in df.columns if c not in ["ID", "OBP"]]
-    return feature_names
+    return batter_feature_names(path, season, features)

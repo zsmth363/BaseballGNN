@@ -9,6 +9,10 @@ train_seasons = ["2015", "2016", "2017", "2018", "2019", "2020", "2021"]
 val_season = "2022"
 test_season = "2023"
 
+[features]
+include_current_obp = false   # keep this season's OBP as a batter input (target is next season's)
+per_pa_rates = false          # divide batter counting stats by PA (seasons of different length compare)
+
 [model]
 embed_dim = 16
 hidden = 64

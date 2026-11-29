@@ -8,6 +8,7 @@
 - 09.5 `pipeline.test(run_dir=None, show=False)`
 - 09.6 Pipeline helpers
 - 09.7 Run directory layout
+- 09.8 `pipeline.compare(run_dirs=None)`
 
 ---
 
@@ -36,6 +37,7 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 | `train` | config options (below) | `pipeline.train` [09.4] |
 | `test` | `--run DIR` (default: latest run with a checkpoint), `--show` | `pipeline.test` [09.5] |
 | `pipeline` | config options, `--with-data`, `--show` | optional fetch + preprocess, then train, then test on the new run |
+| `compare` | `RUN...` (default: every tested run), `--out CSV` | `pipeline.compare` [09.8]: per-run and per-variant tables vs. the baseline |
 | `feature-pca` | `--config`, `--seasons YEAR...`, `--top-n`, `--n-pcs`, `--out-dir` | `feature_analysis.analyze` [11.6]; seasons default to the config's train seasons |
 
 **Config options** (on `train` and `pipeline`, added by `_add_config_args`):
@@ -48,6 +50,8 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 | `--epochs`, `--lr`, `--device {auto,cpu,cuda}` | `training.*` |
 | `--hidden`, `--embed-dim` | `model.*` |
 | `--train-seasons YEAR...`, `--val-season`, `--test-season` | `data.*` |
+| `--current-obp` / `--no-current-obp` | `features.include_current_obp` |
+| `--per-pa-rates` / `--no-per-pa-rates` | `features.per_pa_rates` |
 
 `_build_config(args)` loads the TOML, then applies any flag that isn't `None`. `main(argv=None)`
 catches `FileExistsError` (run name taken) and `FileNotFoundError` (no runs yet), prints
@@ -63,13 +67,16 @@ catches `FileExistsError` (run name taken) and `FileNotFoundError` (no runs yet)
 ```toml
 seed = 42
 [data]        train_seasons = ["2015", ..., "2021"]   val_season = "2022"   test_season = "2023"
+[features]    include_current_obp = false   per_pa_rates = false
 [model]       embed_dim = 16   hidden = 64
 [training]    epochs = 149   lr = 1e-4   device = "auto"
 [evaluation]  top_n_features = 20
 ```
 
-`run_config.py` mirrors this with dataclasses: `RunConfig(seed, data: DataConfig, model:
-ModelConfig, training: TrainingConfig, evaluation: EvaluationConfig)`. The dataclass defaults
+`run_config.py` mirrors this with dataclasses: `RunConfig(seed, data: DataConfig, features:
+FeatureConfig, model: ModelConfig, training: TrainingConfig, evaluation: EvaluationConfig)`.
+`FeatureConfig(include_current_obp=False, per_pa_rates=False)` is passed to graph building
+[04.11]. Checkpoints saved before this section existed load with the defaults. The dataclass defaults
 match `default.toml`.
 
 | Function | Args | Returns |
@@ -91,7 +98,7 @@ between experiments belongs in the run config.
 1. `new_run_dir(run_name)` creates `runs/<name>/figures/` and writes `config.toml`.
 2. `set_seed(cfg.seed)` [06.1]; resolves the device.
 3. `load_graphs(cfg)` [09.6] builds and scales the graphs; prints the validation baseline MSE.
-4. Builds `SeasonOBPModel` [05.2] from `cfg.model`; `Adam(lr=cfg.training.lr)`.
+4. Builds `SeasonOBPModel` [05.2] from `cfg.model`, sized from the training graph's feature widths; `Adam(lr=cfg.training.lr)`.
 5. Runs `cfg.training.epochs` epochs of `train_one_epoch` + `eval_epoch` [06.2–06.3], printing
    `Epoch NNN | Train x | Val y` each epoch.
 6. Saves `checkpoint.pt`, `history.json`, and `figures/loss_curves.png` [08.2].
@@ -125,7 +132,7 @@ Load it with `torch.load(..., weights_only=False)`.
 | `new_run_dir(name=None)` | new `Path` under `RUNS_DIR`; raises `FileExistsError` if it exists |
 | `latest_run_dir()` | run with the newest `checkpoint.pt`; raises `FileNotFoundError` if none |
 | `load_graphs(cfg)` | `(train_graph, val_graph, test_graph, pmapping, bmapping, train_mean)`, scaled [04.2, 04.8] |
-| `build_model(cfg, pmapping, bmapping)` | `SeasonOBPModel` sized from the mappings and `cfg.model` |
+| `build_model(cfg, graph, pmapping, bmapping)` | `SeasonOBPModel` sized from the mappings, `graph`'s pitcher/batter `x` widths, and `cfg.model` |
 | `baseline_mse(graph, mean)` | MSE of predicting `mean` for the graph's masked batters |
 
 ## 09.7 Run directory layout (`runs/`, gitignored)
@@ -147,3 +154,19 @@ runs/<name>/
 Verified: `baseball-gnn train` with the default config reproduces the earlier seed-42 result
 (final Val 0.0013), and `test` on that run reports `val_mse` 0.00126 and `test_mse` 0.00124 against
 a test baseline of 0.00089.
+
+## 09.8 `pipeline.compare(run_dirs=None)`
+
+Reads `metrics.json` and the checkpoint config of each run (default: every run under `runs/` that
+has a `metrics.json`). Raises `FileNotFoundError` if there are none.
+
+**Returns:** `(per_run, by_variant)` DataFrames.
+- `per_run`: `run`, `current_obp`, `per_pa_rates`, `seed`, `val_mse`, `val_baseline_mse`,
+  `test_mse`, `test_baseline_mse`, `test_mae`, `beats_baseline`.
+- `by_variant`: runs whose configs are identical except for `seed` are grouped. Columns:
+  `current_obp`, `per_pa_rates`, `seeds`, the mean and std of `val_mse` and `test_mse`,
+  `test_baseline_mse`, `beats_baseline` (number of seeds that beat it), and
+  `test_mse_vs_baseline` (mean test MSE / baseline; below 1 is better than predicting the mean).
+
+CLI: `baseball-gnn compare [RUN ...] [--out file.csv]` prints both tables and, with `--out`, also
+writes `file.csv` and `file_by_variant.csv`.
