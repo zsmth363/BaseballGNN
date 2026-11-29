@@ -1,6 +1,17 @@
 """Training and evaluation loops for the season OBP model."""
+import random
+
+import numpy as np
 import torch
 import torch.nn.functional as F
+
+
+def set_seed(seed):
+    """Seed Python, NumPy, and PyTorch (CPU and CUDA) so runs are repeatable."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
 
 
 def train_one_epoch(model, data, optimizer, device):

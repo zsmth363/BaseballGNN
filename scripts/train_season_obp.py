@@ -11,11 +11,13 @@ from baseball_gnn.config import (PITCHING_DIM, BATTING_DIM,
 from baseball_gnn.data.hetero_dataset import load_all_data, scale_graph_features
 from baseball_gnn.models import SeasonOBPModel
 from baseball_gnn.paths import GNN_DATA_DIR, FIGURES_DIR
-from baseball_gnn.training import train_one_epoch, eval_epoch, get_batter_predictions
+from baseball_gnn.training import set_seed, train_one_epoch, eval_epoch, get_batter_predictions
 from baseball_gnn.visualization import plot_loss_curves, plot_pred_vs_true, plot_feature_importance
 
 
 def main(args):
+    set_seed(args.seed)
+    print(f"Seed: {args.seed}")
 
     train_graph, val_graph, test_graph, pmapping, bmapping = load_all_data(GNN_DATA_DIR, TRAIN_SEASONS, VAL_SEASON, TEST_SEASON)
     pmap_inv = {v: k for k, v in pmapping.items()}
@@ -76,6 +78,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--show", action="store_true", help="also open the figures in windows")
     parser.add_argument("--out-dir", type=Path, default=FIGURES_DIR, help="where to save figures")
+    parser.add_argument("--seed", type=int, default=42, help="random seed for repeatable runs")
     return parser.parse_args()
 
 
