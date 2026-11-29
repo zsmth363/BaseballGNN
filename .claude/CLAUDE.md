@@ -29,6 +29,7 @@ Search a doc for its section number to jump straight there.
 | [10-archive-and-status.md](docs/10-archive-and-status.md) | `archive/`, known caveats, current results, open work |
 | [11-feature-analysis.md](docs/11-feature-analysis.md) | `feature_analysis.py`: PCA of batter features vs next-season OBP, findings |
 | [12-evaluation.md](docs/12-evaluation.md) | `evaluation.py`: linear and ridge reference models, paired bootstrap |
+| [pybaseball/PYBASEBALL.md](pybaseball/PYBASEBALL.md) | the pybaseball library (data source): overview plus `pybaseball/docs/PB01–PB11`, cited as **[PBxx.y]** |
 
 ## Repository layout
 
@@ -63,20 +64,23 @@ runs/, analysis/, logs/  generated output (gitignored); figures/ is a leftover f
 `RUNS_DIR`, `ANALYSIS_DIR`, all derived from `Path(__file__)`, so code works from any working directory **[01.1]**.
 `config.py` holds `PITCHING_FIELDS` (77) and `BATTING_FIELDS` (91) as tuples, the model input
 sizes `PITCHING_DIM = 76` and `BATTING_DIM = 89` computed from them **[01.2]**. Never hardcode a path
-or a feature size; import these. Settings you might vary between experiments (seasons, epochs,
+or a feature size; import these. `MIN_PA` / `MIN_IP` (50) define the player pool **[03.7]**. Settings you might vary between experiments (seasons, epochs,
 lr, model sizes, seed) live in the run config instead **[09.3]**.
 
 ### Data fetching → [02]
 `data/fetch.py` downloads FanGraphs season stats via `pybaseball.pitching_stats` /
-`batting_stats` (min 50 PA/IP) for 2015–2025 into `data/` **[02.2]**. Pitch-level Statcast
+`batting_stats` with `qual=MIN_IP` / `MIN_PA` (50, from `config.py`) for 2015–2025 into `data/`, writing only after
+every season downloads **[02.2]**. **The raw tables in `data/` are still qualified-only** (≈502 PA / 162 IP), and FanGraphs
+currently returns 403 to pybaseball, so they can't be re-fetched yet **[02.5]**. Pitch-level Statcast
 download code exists but is commented out **[02.3]**.
 
 ### Preprocessing → [03]
-`data/preprocessing.py` maps FanGraphs IDs to MLBAM IDs (`GNN_data_preprocess`, `fetch_id_map`)
-**[03.2–03.3]** and builds matchup edges `(pitcher, obp, batter)` from pitch-level data by
-computing each pair's OBP over their plate appearances (`create_edge_tuples`) **[03.4]**.
-Note: `main()` currently has its `to_csv` writes commented out, so it produces no files; the
-contents of `data/gnn_data_long/` came from an earlier run **[03.1]**.
+`data/preprocessing.py` (`baseball-gnn preprocess`, about a minute) writes `data/gnn_data_long/` **[03.1]**. It filters each
+season to the **player pool**: PA ≥ `MIN_PA` and IP ≥ `MIN_IP` (`config.py`, 50; `--min-pa`/`--min-ip`). It warns when the raw tables
+are more restrictive than that, and records the pool in `pool.json` **[03.7]**. It maps FanGraphs IDs to MLBAM IDs and drops players
+with no match (`GNN_data_preprocess`, `fetch_id_map`) **[03.2–03.3]**, and fills blank features (0 for pitch-usage shares, median otherwise) **[03.5]**.
+It builds matchup edges `(pitcher, obp, batter)` from pitch-level data by computing each pair's OBP over
+their plate appearances (`create_edge_tuples`, vectorized) **[03.4]**.
 
 ### Graph construction → [04]
 `data/hetero_dataset.py` turns `data/gnn_data_long/` into PyG `HeteroData` graphs with node types
@@ -171,7 +175,8 @@ baseball-gnn pipeline --current-obp --per-pa-rates --name both-s42   # feature o
 baseball-gnn compare                      # all tested runs vs the baseline, grouped by variant
 baseball-gnn pipeline --seeds 42 1 2 3 4 --name X   # one run per seed + pooled bootstrap vs references
 baseball-gnn pipeline --num-layers 1 --hidden 32 --dropout 0.3 --name try1   # hyperparameters
-baseball-gnn fetch                        # re-download season stats (slow)
+baseball-gnn fetch                        # re-download season stats, PA/IP >= 50 (currently 403s, [02.5])
+baseball-gnn preprocess --min-pa 100      # rebuild data/gnn_data_long/ for a player pool
 ```
 
 There is no test suite. To check a change, run `baseball-gnn pipeline` and compare

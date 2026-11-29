@@ -76,14 +76,24 @@ def _build_config(args):
     return cfg
 
 
+def _pool_kwargs(args):
+    """Player-pool minimums given on the command line (unset ones fall back to config.MIN_PA / MIN_IP)."""
+    return {k: getattr(args, k) for k in ("min_pa", "min_ip") if getattr(args, k, None) is not None}
+
+
+def _add_pool_args(p):
+    p.add_argument("--min-pa", type=int, help="player pool: minimum batter PA (default: config.MIN_PA)")
+    p.add_argument("--min-ip", type=float, help="player pool: minimum pitcher IP (default: config.MIN_IP)")
+
+
 def cmd_fetch(args):
     from baseball_gnn.data.fetch import main
-    main()
+    main(**_pool_kwargs(args))
 
 
 def cmd_preprocess(args):
     from baseball_gnn.data.preprocessing import main
-    main()
+    main(**_pool_kwargs(args))
 
 
 def _seed_runs(args):
@@ -178,8 +188,12 @@ def build_parser():
     parser = argparse.ArgumentParser(prog="baseball-gnn", description="Baseball GNN: next-season OBP prediction.")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("fetch", help="download raw season stats with pybaseball").set_defaults(func=cmd_fetch)
-    sub.add_parser("preprocess", help="build node/edge CSVs in data/gnn_data_long/").set_defaults(func=cmd_preprocess)
+    p = sub.add_parser("fetch", help="download raw season stats with pybaseball (PA/IP >= pool minimums)")
+    _add_pool_args(p)
+    p.set_defaults(func=cmd_fetch)
+    p = sub.add_parser("preprocess", help="build node/edge CSVs in data/gnn_data_long/ for the player pool")
+    _add_pool_args(p)
+    p.set_defaults(func=cmd_preprocess)
 
     p = sub.add_parser("train", help="train a model; saves checkpoint, history, and loss curve")
     _add_config_args(p)
@@ -193,6 +207,7 @@ def build_parser():
     p = sub.add_parser("pipeline", help="train then test in one go")
     _add_config_args(p)
     p.add_argument("--with-data", action="store_true", help="run fetch and preprocess first")
+    _add_pool_args(p)
     p.add_argument("--show", action="store_true", help="also open the test figures in windows")
     p.set_defaults(func=cmd_pipeline)
 

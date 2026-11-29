@@ -143,7 +143,7 @@ Because the model inputs changed, checkpoints from before the change are refused
 | `{season}_batting_data.csv` | `ID` + `BATTING_FIELDS[1:]` (90 columns: 89 features + `OBP`) |
 | `{season}_pitcher_obp_batter.csv` | `pitcher` (MLBAM), `obp` (float, 0–1), `batter` (MLBAM) |
 
-Produced by `preprocessing.py` [03.1]. Column order must match `config` field order.
+Produced by `preprocessing.py` [03.1] for the player pool (PA/IP ≥ `MIN_PA`/`MIN_IP` [03.7]); `pool.json` in the same folder records the minimums and counts. Column order must match `config` field order.
 
 ## 04.10 Sizes with the default split
 

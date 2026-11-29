@@ -30,6 +30,8 @@ correct regardless of the current working directory.
 
 | Name | Type | Value / meaning |
 |---|---|---|
+| `MIN_PA` | `int` = **50** | player pool: a batter-season is a node only with PA ≥ this. Used by `fetch` (`qual=`) and enforced by `preprocess` [02.2, 03.7]; `--min-pa` overrides |
+| `MIN_IP` | `int` = **50** | player pool: minimum pitcher IP; `--min-ip` overrides |
 | `PITCHING_FIELDS` | `tuple[str]`, 77 items | FanGraphs pitching columns kept as pitcher node features. Index 0 is `"IDfg"`, replaced by `"ID"` (MLBAM) during preprocessing. |
 | `BATTING_FIELDS` | `tuple[str]`, 91 items | FanGraphs batting columns kept as batter node features. Index 0 is `"IDfg"`. Includes `"OBP"`. |
 | `BATTING_COUNT_FIELDS` | `tuple[str]`, 38 items | batter stats that grow with playing time (AB, H, HR, BB, SO, Pitches, WAR, WPA, ...). With `features.per_pa_rates` they are divided by PA and renamed `<stat>/PA` [04.11]. PA and G stay raw. |
