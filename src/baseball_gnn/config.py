@@ -1,5 +1,11 @@
 """Shared constants: feature fields, feature dimensions, and default season splits."""
 
+# Player pool. A batter-season is a node only with PA >= MIN_PA, a pitcher-season only with
+# IP >= MIN_IP. fetch requests these from FanGraphs (qual=...), and preprocess enforces them on
+# whatever the raw tables contain. Override with `--min-pa` / `--min-ip` on fetch and preprocess.
+MIN_PA = 50
+MIN_IP = 50
+
 # Node-level feature fields pulled from pybaseball season stats.
 # The first entry is the FanGraphs ID, which preprocessing replaces with the MLBAM "ID".
 # Tuples so they can't be mutated in place; pass list(...) where a list is needed.

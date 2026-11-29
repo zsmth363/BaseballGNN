@@ -1,16 +1,31 @@
-import pandas as pd
-import numpy as np
-import os
-import pybaseball as pb
-import tqdm
+import json
 import logging
+import os
+import re
 
-from baseball_gnn.config import PITCHING_FIELDS, BATTING_FIELDS
+import pandas as pd
+import pybaseball as pb
+
+from baseball_gnn.config import BATTING_FIELDS, MIN_IP, MIN_PA, PITCHING_FIELDS
 from baseball_gnn.paths import DATA_DIR, GNN_DATA_DIR, LOG_DIR
 
 logger = logging.getLogger(__name__)
 
-def main():
+# Pitch-usage shares (fraction of pitches the batter saw of each type). Missing means the batter
+# saw none of that pitch, so it is filled with 0; every other missing feature gets the season median.
+PITCH_USAGE_FIELDS = ("FB% (Pitch)", "SL%", "CT%", "CB%", "CH%", "SF%", "FA% (sc)")
+
+POOL_FILE = "pool.json"
+
+
+def main(min_pa=MIN_PA, min_ip=MIN_IP):
+    """
+    Build data/gnn_data_long/ from the raw tables in data/:
+      {season}_batting_data.csv, {season}_pitching_data.csv   node features (MLBAM "ID" first)
+      {season}_pitcher_obp_batter.csv                          matchup edges
+      pool.json                                                pool minimums and node counts
+    The player pool is batters with PA >= min_pa and pitchers with IP >= min_ip.
+    """
     # Setup logger (here rather than at import time so importing this module doesn't clobber the log)
     os.makedirs(LOG_DIR, exist_ok=True)
     logging.basicConfig(
@@ -24,41 +39,60 @@ def main():
     preprocess_data_path = GNN_DATA_DIR
     os.makedirs(preprocess_data_path, exist_ok=True)
 
-    pitching_files = [_ for _ in os.listdir(path_to_data) if "pitching" in _]
-    batting_files = [_ for _ in os.listdir(path_to_data) if "batting" in _]
-    pitch_seq_files = [_ for _ in os.listdir(path_to_data) if "pitch_" in _]
+    seasons = sorted({m.group(1) for f in os.listdir(path_to_data)
+                      if (m := re.match(r"(\d{4})_pitch_data\.csv$", f))})
+    pool = {"min_pa": min_pa, "min_ip": min_ip, "seasons": {}}
 
-    for pfile,bfile,sfile in zip(pitching_files,batting_files,pitch_seq_files):
-
-        season = sfile.split("_")[0] # Get season year
+    for season in seasons:
         print(f"------Processing data for {season} season-------")
+        pfile, bfile, sfile = (f"{season}_pitching_data.csv", f"{season}_batting_data.csv",
+                               f"{season}_pitch_data.csv")
 
-        pitching_data = pd.read_csv(os.path.join(path_to_data,pfile))
+        pitching_data = filter_pool(pd.read_csv(os.path.join(path_to_data, pfile)), "IP", min_ip, season)
+        pitching_df = GNN_data_preprocess(pitching_data, list(PITCHING_FIELDS))  # copy: it mutates fields
+        pitching_df.to_csv(os.path.join(preprocess_data_path, pfile), index=False)
 
-        pitching_fields = list(PITCHING_FIELDS) # copy: GNN_data_preprocess mutates it
-        
-        pitching_df = GNN_data_preprocess(pitching_data,pitching_fields)
-        # pitching_df.to_csv(os.path.join(preprocess_data_path,pfile),index=False)
+        batting_data = filter_pool(pd.read_csv(os.path.join(path_to_data, bfile)), "PA", min_pa, season)
+        batting_df = GNN_data_preprocess(batting_data, list(BATTING_FIELDS))  # copy: it mutates fields
+        batting_df.to_csv(os.path.join(preprocess_data_path, bfile), index=False)
 
-        batting_data = pd.read_csv(os.path.join(path_to_data,bfile))
-        batting_fields = list(BATTING_FIELDS) # copy: GNN_data_preprocess mutates it
-        batting_df = GNN_data_preprocess(batting_data,batting_fields)
-        # batting_df.to_csv(os.path.join(preprocess_data_path,bfile),index=False)
+        seq_cols = ["pitcher", "batter", "game_pk", "at_bat_number", "pitch_number", "events"]
+        data = pd.read_csv(os.path.join(path_to_data, sfile), usecols=seq_cols)
+        edge_df = create_edge_tuples(pitching_df, batting_df, data)
+        edge_df.to_csv(os.path.join(preprocess_data_path, f"{season}_pitcher_obp_batter.csv"), index=False)
 
-        
-        # assert season in pfile and season in bfile, "Season does not match across pitching, batting, and pitch_sequence data files."
-        data = pd.read_csv(os.path.join(path_to_data,sfile))
-        print(len(data.columns))
-        # edge_df = create_edge_tuples(pitching_df,batting_df,data)
-        # edge_df.to_csv(os.path.join(preprocess_data_path,f"{season}_pitcher_obp_batter.csv"),index=False)
-
+        pool["seasons"][season] = {"batters": len(batting_df), "pitchers": len(pitching_df),
+                                   "edges": len(edge_df)}
+        print(f"{season}: {len(batting_df)} batters, {len(pitching_df)} pitchers, {len(edge_df)} edges")
         print(f"------Finished processing for {season} season------")
+
+    (preprocess_data_path / POOL_FILE).write_text(json.dumps(pool, indent=2))
+
+
+def filter_pool(df, col, minimum, season=""):
+    """
+    Keep rows with df[col] >= minimum (PA for batters, IP for pitchers).
+
+    Warns when the table's smallest value is far above the minimum, which means the raw download
+    was itself more restrictive (e.g. FanGraphs' qualified-only default) and players are missing.
+    """
+    kept = df[df[col] >= minimum]
+    smallest = df[col].min()
+    msg = f"{season} {col} >= {minimum}: kept {len(kept)} of {len(df)} rows (smallest {col} in raw table: {smallest})"
+    logger.info(msg)
+    if len(df) and smallest > 2 * minimum:
+        warning = (f"WARNING: {season} raw table's smallest {col} is {smallest}, far above the minimum "
+                   f"{minimum}. It looks qualified-only, so the pool is smaller than intended. "
+                   f"Re-run `baseball-gnn fetch`.")
+        print(warning)
+        logger.warning(warning)
+    return kept
 
 
 def fetch_id_map(df,id_col,id_type):
     """
     Docstring for fetch_id_map
-    
+
     :param df: dataframe with at least one type if id columns
     :param id_col: name of id column
     :param id_type: id type ('mlbam', 'retro', 'bbref', 'fangraphs')
@@ -69,20 +103,54 @@ def fetch_id_map(df,id_col,id_type):
 
 def GNN_data_preprocess(data,fields):
     """
-    Docstring for GNN_data_preprocess. 
-    
+    Select feature fields and replace the FanGraphs ID with the MLBAM "ID".
+
+    Players with no MLBAM ID in the Chadwick register are dropped (they can't be matched to
+    Statcast edges or to next season's rows). Missing feature values, which appear for
+    low-playing-time players, are filled by fill_missing_features.
+
     :param data: DataFrame with season-level statistics per pitcher or batter
     fields: List
         List of fields that will be used as node-level features for GNN. ["ERA","K"]  or for batter ["BA","OPS"]
+        fields[0] must be "IDfg"; it is set to "ID" in place.
     """
     df = data[fields].copy()
-    id_df = fetch_id_map(df,"IDfg","fangraphs")
+    id_df = fetch_id_map(df,"IDfg","fangraphs").drop_duplicates("key_fangraphs")
     df['ID'] = df['IDfg'].map(id_df.set_index('key_fangraphs')['key_mlbam']) # Fetch mlb_am id values
-    fields[0] = "ID" # Replace IDfg with ID. 
+    fields[0] = "ID" # Replace IDfg with ID.
     df = df[fields].copy() # Filter df to use ID and selected fields
+
+    unmapped = df["ID"].isna() | (df["ID"] < 0)
+    if unmapped.any():
+        logger.info(f"Dropping {int(unmapped.sum())} players with no MLBAM ID: IDfg "
+                    f"{data.loc[unmapped[unmapped].index, 'IDfg'].tolist()}")
+        df = df[~unmapped]
+    df["ID"] = df["ID"].astype("int64")
+    return fill_missing_features(df).reset_index(drop=True)
+
+
+def fill_missing_features(df):
+    """Fill missing feature values: 0 for pitch-usage shares, the season median otherwise."""
+    usage = [c for c in PITCH_USAGE_FIELDS if c in df.columns]
+    missing = df.isna().sum()
+    if missing.any():
+        logger.info(f"Filling missing values: {missing[missing > 0].to_dict()}")
+    df = df.copy()
+    df[usage] = df[usage].fillna(0.0)
+    other = [c for c in df.columns if c not in usage and c != "ID"]
+    df[other] = df[other].fillna(df[other].median()).fillna(0.0)  # 0 if a column is entirely missing
     return df
 
+
 def create_edge_tuples(pitching_df: pd.DataFrame, batting_df: pd.DataFrame, seq_df: pd.DataFrame):
+    """
+    Matchup edges (pitcher, obp, batter) for every pool pitcher-batter pair with at least one
+    plate appearance that counts toward OBP.
+
+    A plate appearance is one (pitcher, batter, game_pk, at_bat_number); its outcome is `events`
+    on its last pitch. OBP = on-base PAs / PAs in the OBP denominator. Rows come out in
+    pitching_df order, then batting_df order.
+    """
     pitchers = pitching_df.ID.to_list()
     batters = batting_df.ID.to_list()
 
@@ -94,37 +162,30 @@ def create_edge_tuples(pitching_df: pd.DataFrame, batting_df: pd.DataFrame, seq_
        'field_error', 'force_out', 'home_run', 'double_play', 'strikeout_double_play',
        'triple', 'fielders_choice_out',
        'ejection', 'triple_play']
-    pvb_tuples = []
-    for pitcher in tqdm.tqdm(pitchers,desc="OBP edge loop"):
-        for batter in batters:
-            df = seq_df[(seq_df.pitcher == pitcher) & (seq_df.batter == batter)]
-            if not df.empty:
-                grouped = df.groupby(['game_pk','at_bat_number'])
-                obp_num = 0
-                obp_denom = 0 # Total number of at bats (this includes BB, HBP, and SF)
-                for name,pa in grouped:
-                    pa_outcome = pa.loc[pa['pitch_number'].idxmax()].events # This value is the result of the final pitch in the bat. 
-                    if pa_outcome in at_bat_events+walks+["hit_by_pitch","sac_fly","sac_fly_double_play"]:
-                        obp_denom += 1
-                    if pa_outcome in on_base_events:
-                        obp_num += 1
-                if obp_denom <= 0:
-                    logger.info(f"GameID: {int(name[0])}, at_bat_num: {int(name[1])}, pitcher: {pitcher}, batter: {batter}")
-                # assert obp_denom > 0, "OBP denominator is 0."
-                else:
-                    obp = obp_num/obp_denom
-                    pvb_tuples.append([pitcher,obp,batter])
-    pvb_df = pd.DataFrame(pvb_tuples,columns=["pitcher","obp","batter"])
-    return pvb_df
+    denom_events = at_bat_events + walks + ["hit_by_pitch", "sac_fly", "sac_fly_double_play"]
 
-                
-def pb_OBP(df_groups):
-    """
-    Docstring for pb_OBP
-    
-    :param df_groups: pd.groupby object of all at bats between a pitcher and a hitter.
-    """
-    pass
+    seq = seq_df[seq_df.pitcher.isin(pitchers) & seq_df.batter.isin(batters)]
+    pa_keys = ["pitcher", "batter", "game_pk", "at_bat_number"]
+    last_pitch = seq.loc[seq.groupby(pa_keys)["pitch_number"].idxmax()]  # outcome of each PA
+    counts = (last_pitch.assign(num=last_pitch.events.isin(on_base_events),
+                                den=last_pitch.events.isin(denom_events))
+              .groupby(["pitcher", "batter"])[["num", "den"]].sum()
+              .reset_index())
+
+    no_denominator = counts[counts.den <= 0]
+    for row in no_denominator.itertuples():
+        logger.info(f"No OBP plate appearances: pitcher: {row.pitcher}, batter: {row.batter}")
+    counts = counts[counts.den > 0]
+
+    p_order = {pid: i for i, pid in reversed(list(enumerate(pitchers)))}  # first occurrence wins
+    b_order = {bid: i for i, bid in reversed(list(enumerate(batters)))}
+    counts = counts.assign(p_rank=counts.pitcher.map(p_order), b_rank=counts.batter.map(b_order))
+    counts = counts.sort_values(["p_rank", "b_rank"])
+
+    return pd.DataFrame({"pitcher": counts.pitcher.to_numpy(),
+                         "obp": (counts.num / counts.den).to_numpy(),
+                         "batter": counts.batter.to_numpy()})
+
 
 if __name__ == "__main__":
     main()

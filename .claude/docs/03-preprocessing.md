@@ -1,37 +1,37 @@
 # 03 — Preprocessing (`src/baseball_gnn/data/preprocessing.py`)
 
 ## Index
-- 03.1 `main()` and its current state
+- 03.1 `main(min_pa=MIN_PA, min_ip=MIN_IP)`
 - 03.2 `fetch_id_map(df, id_col, id_type)`
 - 03.3 `GNN_data_preprocess(data, fields)`
 - 03.4 `create_edge_tuples(pitching_df, batting_df, seq_df)`
-- 03.5 `pb_OBP(df_groups)` (stub)
+- 03.5 `fill_missing_features(df)`
 - 03.6 Logging
+- 03.7 `filter_pool(df, col, minimum, season)` and `pool.json`
 
 ---
 
-## 03.1 `main()` and its current state
+## 03.1 `main(min_pa=MIN_PA, min_ip=MIN_IP)`
 
-**Arguments:** none. **Returns:** `None`. Entry point: `baseball-gnn preprocess` [09.2].
+**Returns:** `None`. Entry point: `baseball-gnn preprocess [--min-pa N] [--min-ip N]` [09.2]. Takes about a minute for 2015–2025.
 
 1. Configures logging to `logs/preprocessing.log` [03.6] and creates `GNN_DATA_DIR`.
-2. Lists `DATA_DIR` files containing `"pitching"`, `"batting"`, and `"pitch_"`, then `zip`s the
-   three lists together. This assumes `os.listdir` returns them in matching season order
-   (it does on Windows/NTFS, which sorts alphabetically). Season is parsed from the pitch file name.
-3. For each season: runs `GNN_data_preprocess` on pitching (with `list(PITCHING_FIELDS)`) and on
-   batting (with `list(BATTING_FIELDS)`), then reads the pitch-level file.
+2. Finds the seasons from `data/{season}_pitch_data.csv` filenames and opens that season's
+   `_pitching_data.csv` and `_batting_data.csv` by name.
+3. For each season:
+   - pitchers: `filter_pool(..., "IP", min_ip)` [03.7] → `GNN_data_preprocess(..., list(PITCHING_FIELDS))` → `gnn_data_long/{season}_pitching_data.csv`
+   - batters: `filter_pool(..., "PA", min_pa)` → `GNN_data_preprocess(..., list(BATTING_FIELDS))` → `gnn_data_long/{season}_batting_data.csv`
+   - edges: reads only the 6 needed Statcast columns → `create_edge_tuples` [03.4] → `gnn_data_long/{season}_pitcher_obp_batter.csv`
+4. Writes `gnn_data_long/pool.json` with the minimums and per-season node and edge counts [03.7].
 
-**Current state:** the `to_csv` writes for node files and the `create_edge_tuples` call are
-**commented out**, so `main()` only prints each pitch file's column count and writes nothing. The
-files in `data/gnn_data_long/` came from an earlier run with those lines enabled. To regenerate
-them, uncomment:
-- `pitching_df.to_csv(GNN_DATA_DIR/pfile)`
-- `batting_df.to_csv(GNN_DATA_DIR/bfile)`
-- `edge_df = create_edge_tuples(...)` and its `to_csv(f"{season}_pitcher_obp_batter.csv")`
+Checked on 2026-11-29: run on the qualified-only raw tables, it reproduces the previous `gnn_data_long/`
+files for 2015–2024 exactly (edge OBPs to within float roundoff). Retraining `runs/default-s42/config.toml`
+gives identical metrics. 2025 changed: 12 batters (and 3 pitchers) that had no MLBAM ID in the older file now map, so it has 4,787 edges instead of 4,153.
+The default split doesn't use 2025.
 
 ## 03.2 `fetch_id_map(df, id_col, id_type)`
 
-Looks up player IDs in other systems through `pybaseball.playerid_reverse_lookup` (network call).
+Looks up player IDs in other systems through `pybaseball.playerid_reverse_lookup` (network call the first time, [PB06.3]).
 
 | Arg | Type | Meaning |
 |---|---|---|
@@ -48,11 +48,13 @@ Selects feature columns and swaps FanGraphs IDs for MLBAM IDs (which is what Sta
 
 | Arg | Type | Meaning |
 |---|---|---|
-| `data` | `DataFrame` | one season of FanGraphs pitching or batting stats |
+| `data` | `DataFrame` | one season of FanGraphs pitching or batting stats (already pool-filtered) |
 | `fields` | `list[str]` | columns to keep; **`fields[0]` must be `"IDfg"`** |
 
-**Returns:** `DataFrame` with columns `["ID", *fields[1:]]`, where `ID` is the MLBAM ID. Players
-whose FanGraphs ID has no MLBAM match get `ID = NaN`.
+**Returns:** `DataFrame` with columns `["ID", *fields[1:]]`, where `ID` is the int MLBAM ID, and a fresh index.
+- Duplicate `key_fangraphs` rows in the lookup are removed before mapping.
+- Players with no MLBAM match (NaN or `-1`) are **dropped** and logged. They can't join to edges or targets.
+- Missing feature values are filled by `fill_missing_features` [03.5].
 
 **Side effect:** sets `fields[0] = "ID"` in place, so always pass a fresh copy.
 
@@ -66,25 +68,41 @@ Builds matchup edges: the OBP each batter had against each pitcher in one season
 | `batting_df` | `DataFrame` | output of 03.3 for batters (uses `ID`) |
 | `seq_df` | `DataFrame` | Statcast pitch-level rows for the season |
 
-**Returns:** `DataFrame` with columns `["pitcher", "obp", "batter"]`, one row per pitcher–batter pair
-that met at least once and had a countable plate appearance.
+**Returns:** `DataFrame` with columns `["pitcher", "obp", "batter"]`, one row per pool pitcher–batter pair
+that met at least once and had a countable plate appearance. Rows are ordered by `pitching_df` order, then `batting_df` order.
 
-**Method:** for every (pitcher, batter) pair (an O(P×B) filter loop, slow, with a tqdm bar), groups
-rows by `(game_pk, at_bat_number)`. Each plate appearance's outcome is `events` on the row with the
-highest `pitch_number`.
+**Method (vectorized):** keep rows where both players are in the pool. A plate appearance is a
+`(pitcher, batter, game_pk, at_bat_number)` group, and its outcome is `events` on the row with the highest `pitch_number`.
+Then sum per pair:
 - Numerator (on base): `single`, `double`, `triple`, `home_run`, `walk`, `intent_walk`, `hit_by_pitch`
 - Denominator: an at-bat event list (strikeout, outs, hits, errors, fielder's choice, double/triple
   plays, and `ejection`), plus walks, HBP, `sac_fly`, and `sac_fly_double_play`
 - A pair with denominator 0 is logged and skipped.
 
-Only qualified players (those in the node files) can appear in edges.
+This gives the same output as the old per-pair loop (checked on 2016 and 2023), but takes about 0.1 s per season instead of 13–24 s,
+and its cost doesn't grow with pitchers × batters. All game types in the pitch file count (spring training and
+postseason included) [PB03.1].
 
-## 03.5 `pb_OBP(df_groups)`
+## 03.5 `fill_missing_features(df)`
 
-Empty stub (`pass`). Intended to compute OBP from a groupby of a pair's plate appearances.
+Low-playing-time players can have blank cells (e.g. `SFv` for a batter who never saw a splitter).
+- Pitch-usage shares `PITCH_USAGE_FIELDS` (`FB% (Pitch)`, `SL%`, `CT%`, `CB%`, `CH%`, `SF%`, `FA% (sc)`): filled with **0** (the batter saw none of that pitch).
+- Every other feature: filled with the **season median** of that column, or 0 if the whole column is missing.
+- Counts per column are logged. Qualified-only tables have no blanks, so this doesn't change them.
 
 ## 03.6 Logging
 
 `logger = logging.getLogger(__name__)` at module level. `logging.basicConfig(...)` runs inside
 `main()` only, writing to `LOG_DIR / "preprocessing.log"` in overwrite mode, so importing the module
-never touches the log.
+never touches the log. The log records pool sizes, dropped IDs, filled values, and pairs with no OBP plate appearances.
+
+## 03.7 `filter_pool(df, col, minimum, season)` and `pool.json`
+
+The **player pool**: batter-seasons with `PA >= MIN_PA` and pitcher-seasons with `IP >= MIN_IP`
+(`config.py`, both 50 [01.2]). `filter_pool` keeps `df[col] >= minimum` and logs kept/total counts.
+If the raw table's smallest value is more than 2× the minimum, it prints a **WARNING**: the download was
+more restrictive than the pool (e.g. qualified-only), so players are missing and `fetch` should be re-run [02.5].
+FanGraphs IP uses thirds notation (`50.1` = 50⅓), so comparing it numerically to the minimum works.
+
+`gnn_data_long/pool.json`: `{"min_pa", "min_ip", "seasons": {season: {"batters", "pitchers", "edges"}}}`.
+It records which pool the graph files were built from.

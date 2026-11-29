@@ -40,6 +40,9 @@ The project write-up is `docs/GNNs_in_Baseball_Pitch_Sequencing___Milestone.pdf`
 - ~~Scaler fit includes zero-filled rows~~ Fixed: scalers fit on present players only [04.8].
   Side effect: with a single fitting season, near-constant features (e.g. `Rep/PA`) explode on other
   seasons (|z| 32). `data.clip_z` (5 by default) guards against this.
+- **Player pool is qualified-only in the current data.** The code builds the pool from PA ≥ 50 / IP ≥ 50 [03.7], but the raw
+  FanGraphs tables in `data/` are qualified-only (≈502 PA / 162 IP) and FanGraphs currently returns 403 to `fetch` [02.5].
+  All results in this doc (10.3–10.7) are on the qualified pool (~130–145 batters per season) and will change once the data is re-fetched.
 - **File matching by substring** (`season in filename`). It's fine for 4-digit years, but fragile if
   filenames gain other numbers.
 - **History:** before the bug-fix commits, the target was same-season AVG (computable exactly from
@@ -77,8 +80,8 @@ highly, which suggests noise rather than real signal.
 - Use season *s* edges (or none) to remove target-season information.
 - ~~Regularization, early stopping, scaler fit on present rows~~ Done [10.6].
 - Edge-level training loop for the matchup models [05.3–05.4].
-- Re-enable and fix the preprocessing writes [03.1] and the Statcast download [02.3] so data can be
-  regenerated from scratch.
+- ~~Re-enable the preprocessing writes~~ Done, with the PA/IP player pool [03.1, 03.7]. Still open: re-fetch FanGraphs
+  tables with the PA/IP minimums (blocked by the 403 [02.5]), then rerun the 5-seed evaluation [10.7] on the larger pool.
 
 ## 10.5 Batter feature experiment (current OBP, per-PA rates)
 

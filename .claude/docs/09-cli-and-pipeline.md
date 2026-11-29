@@ -17,7 +17,7 @@
 ```
 baseball-gnn fetch        pybaseball         -> data/{season}_{pitching,batting}_data.csv   [02]
 (earlier, manual)         Statcast           -> data/{season}_pitch_data.csv                [02.4]
-baseball-gnn preprocess   ID map + edges     -> data/gnn_data_long/*.csv (writes disabled)  [03.1]
+baseball-gnn preprocess   pool + IDs + edges -> data/gnn_data_long/*.csv, pool.json        [03.1]
 baseball-gnn train        graphs + training  -> runs/<name>/checkpoint.pt, history, loss curve
 baseball-gnn test         evaluate test set  -> runs/<name>/metrics.json + figures
 baseball-gnn pipeline     train then test (add --with-data to fetch + preprocess first)
@@ -32,11 +32,11 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 
 | Command | Arguments | Does |
 |---|---|---|
-| `fetch` | none | `data.fetch.main()` [02.2] |
-| `preprocess` | none | `data.preprocessing.main()` [03.1] |
+| `fetch` | `--min-pa`, `--min-ip` | `data.fetch.main(...)` [02.2]: PA/IP ≥ pool minimums (default `config.MIN_PA/MIN_IP` = 50) |
+| `preprocess` | `--min-pa`, `--min-ip` | `data.preprocessing.main(...)` [03.1]: filters to the pool [03.7], writes node/edge files |
 | `train` | config options (below) | `pipeline.train` [09.4] |
 | `test` | `--run DIR` (default: latest run with a checkpoint), `--show` | `pipeline.test` [09.5] |
-| `pipeline` | config options, `--with-data`, `--show` | optional fetch + preprocess, then train, then test on the new run; with `--seeds`, one run per seed followed by `compare` on them |
+| `pipeline` | config options, `--with-data` (+ `--min-pa`, `--min-ip`), `--show` | optional fetch + preprocess, then train, then test on the new run; with `--seeds`, one run per seed followed by `compare` on them |
 | `compare` | `RUN...` (default: every tested run), `--out CSV` | `pipeline.compare` [09.8]: per-run and per-variant tables vs. the baseline and references, plus the pooled bootstrap [12.5] |
 | `feature-pca` | `--config`, `--seasons YEAR...`, `--top-n`, `--n-pcs`, `--out-dir` | `feature_analysis.analyze` [11.6]; seasons default to the config's train seasons |
 
