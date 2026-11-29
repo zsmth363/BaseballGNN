@@ -67,7 +67,7 @@ catches `FileExistsError` (run name taken) and `FileNotFoundError` (no runs yet)
 ```toml
 seed = 42
 [data]        train_seasons = ["2015", ..., "2021"]   val_season = "2022"   test_season = "2023"
-[features]    include_current_obp = false   per_pa_rates = false
+[features]    include_current_obp = true   per_pa_rates = true
 [model]       embed_dim = 16   hidden = 64
 [training]    epochs = 149   lr = 1e-4   device = "auto"
 [evaluation]  top_n_features = 20
@@ -76,8 +76,12 @@ seed = 42
 `run_config.py` mirrors this with dataclasses: `RunConfig(seed, data: DataConfig, features:
 FeatureConfig, model: ModelConfig, training: TrainingConfig, evaluation: EvaluationConfig)`.
 `FeatureConfig(include_current_obp=False, per_pa_rates=False)` is passed to graph building
-[04.11]. Checkpoints saved before this section existed load with the defaults. The dataclass defaults
-match `default.toml`.
+[04.11].
+
+**Dataclass defaults vs. `default.toml`:** dataclass defaults are the *legacy / option-off*
+behavior, used when a key is missing (e.g. a checkpoint saved before an option existed loads as it
+was trained). `default.toml` holds the *recommended* settings, which can differ: both feature
+switches are on there but off in `FeatureConfig`. New options should follow this rule.
 
 | Function | Args | Returns |
 |---|---|---|

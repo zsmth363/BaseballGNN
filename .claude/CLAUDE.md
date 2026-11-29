@@ -120,7 +120,8 @@ value can be overridden with a flag (`--epochs`, `--lr`, `--seed`, ...) **[09.3]
 a run to `runs/<name>/` (checkpoint, saved config, loss history and curve) **[09.4]**. `test` loads
 a run (latest by default) and writes `metrics.json` plus the evaluation figures **[09.5]**.
 `compare` tabulates runs against the baseline and groups seeds of the same variant **[09.8]**.
-Batter feature options (`[features]`: current-season OBP, per-PA rates) are in **[04.11]**. Run
+Batter feature options (`[features]`: current-season OBP, per-PA rates; both on in
+`default.toml`) are in **[04.11]**. Run
 layout is in **[09.7]**.
 
 ### Feature analysis → [11]
