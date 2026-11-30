@@ -35,6 +35,9 @@ def _add_config_args(p):
     g.add_argument("--clip-z", type=float, help="clip standardized features to +/- this; 0 = off")
     g.add_argument("--all-seasons", action=argparse.BooleanOptionalAction, default=None,
                    help="label every training season (one graph per season)")
+    g.add_argument("--edge-season", choices=["next", "current"],
+                   help="matchups for a season-s graph: next = season s+1 (legacy), current = season s")
+    g.add_argument("--edge-weight", choices=["none", "pa"], help="weight neighbors by plate appearances")
     g.add_argument("--device", choices=["auto", "cpu", "cuda"])
     g.add_argument("--train-seasons", nargs="+", metavar="YEAR")
     g.add_argument("--val-season")
@@ -51,6 +54,8 @@ def _build_config(args):
         ("seed",): args.seed,
         ("training", "epochs"): args.epochs,
         ("training", "lr"): args.lr,
+        ("data", "edge_season"): getattr(args, "edge_season", None),
+        ("data", "edge_weight"): getattr(args, "edge_weight", None),
         ("training", "device"): args.device,
         ("model", "hidden"): args.hidden,
         ("model", "embed_dim"): args.embed_dim,

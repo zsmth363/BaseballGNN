@@ -60,7 +60,7 @@ def load_graphs(cfg):
     d = cfg.data
     train_graphs, val_graph, test_graph, pmapping, bmapping = load_all_data(
         GNN_DATA_DIR, d.train_seasons, d.val_season, d.test_season, features=cfg.features,
-        label_all_seasons=d.label_all_train_seasons)
+        label_all_seasons=d.label_all_train_seasons, edge_season=d.edge_season, edge_weight=d.edge_weight)
     train_mean = float(torch.cat([g["batter"].y[g["batter"].mask == 1] for g in train_graphs]).mean())
     scale_graphs(train_graphs, [val_graph, test_graph], clip_z=d.clip_z)
     return train_graphs, val_graph, test_graph, pmapping, bmapping, train_mean
@@ -71,7 +71,8 @@ def build_model(cfg, graph, pmapping, bmapping):
     m = cfg.model
     return SeasonOBPModel(num_pitchers=len(pmapping), num_batters=len(bmapping),
                           pitcher_in=graph["pitcher"].x.shape[1], batter_in=graph["batter"].x.shape[1],
-                          embed_dim=m.embed_dim, hidden=m.hidden, num_layers=m.num_layers, dropout=m.dropout)
+                          embed_dim=m.embed_dim, hidden=m.hidden, num_layers=m.num_layers, dropout=m.dropout,
+                          weighted=cfg.data.edge_weight == "pa")
 
 
 def label_seasons(cfg):

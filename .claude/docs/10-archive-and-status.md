@@ -10,6 +10,7 @@
 - 10.7 Evaluation harness: 5 seeds, ridge reference, bootstrap intervals
 - 10.8 Switch to MLB data sources and the PA/IP ≥ 50 pool (current data)
 - 10.9 Re-tuning on the current data (sweep, 5-seed test comparison, new defaults)
+- 10.10 Season-*s* edges and plate-appearance edge weights
 
 ---
 
@@ -28,9 +29,9 @@ The project write-up is `docs/GNNs_in_Baseball_Pitch_Sequencing___Milestone.pdf`
 
 ## 10.2 Known modeling caveats
 
-- **Target-season edges.** Season graphs use season *s+1* matchup edges [04.4] alongside season *s*
-  features to predict season *s+1* OBP. Who-faced-whom in the target season is information you
-  wouldn't have in advance. Edge OBP values aren't used by `SeasonOBPModel`, but the edge structure is.
+- ~~**Target-season edges.**~~ Fixed in the default config (`data.edge_season = "current"`, [04.12, 10.10]). Graphs used to take season
+  *s+1* matchup edges alongside season *s* features to predict season *s+1* OBP, which is information you wouldn't have in advance.
+  Runs before 10.10 (and any config with `edge_season = "next"`) still do this. Edge OBP values aren't used by `SeasonOBPModel`, but the edge structure is.
 - **Few labels** (fixed by `data.label_all_train_seasons`, on by default). The legacy training graph
   labels only the last training season (83 batters) [04.3].
 - **Current-season OBP is excluded** from batter features (it was dropped to avoid leaking the old
@@ -86,7 +87,7 @@ highly, which suggests noise rather than real signal.
 - ~~Re-enable the preprocessing writes; PA/IP ≥ 50 pool; new data sources~~ Done [03.7, 02.6, 10.8].
 - ~~Re-tune on the new data~~ Done [10.9]. The MLP and the 1-layer GNN significantly beat linear, tie ridge, and tie each other.
 - **Beat ridge / show graph value.** Ideas: add `xOBP`-style features and the residual-on-ridge model (start from the ridge fit,
-  learn a correction); use season-*s* edges [10.2]; weight edges by PA count (most pairs meet only a few times, so edge OBP is noisy);
+  learn a correction); ~~use season-*s* edges; weight edges by PA~~ done, no gain [10.10];
   scale the 2020 minimums [10.2]. Rerun `feature-pca` [11] on the new features and save it to `analysis/`.
 
 ## 10.5 Batter feature experiment (current OBP, per-PA rates)
@@ -233,3 +234,32 @@ Both model types sit at about 0.00133–0.00137.
   Deeper graphs (2 layers) are clearly worse and less stable with 50–65k edges per season.
 - **New defaults** in `configs/default.toml`: `num_layers = 1`, `lr = 3e-2`, `patience = 100` (the best GNN). `baseball-gnn pipeline`
   with defaults reproduces `final-gnn1-s42` exactly (test 0.00131). The old default (2 layers, lr 1e-3) did worse than the mean on this data.
+
+## 10.10 Season-*s* edges and plate-appearance edge weights (2026-11-29, branch `edge-season-weights`)
+
+New options [04.12]: `data.edge_season` (`"next"` = season *s+1* matchups, legacy; `"current"` = season *s*) and `data.edge_weight`
+(`"none"`; `"pa"` = PA-weighted mean over neighbors via `GraphConv`). Edge files gained a `pa` column [03.4]. With the old settings,
+the code reproduces `final-gnn1-s42` exactly.
+
+**Validation** (3 seeds, hidden 16, patience 100; runs `runs/tune-L*-{next,cur}-*`). MLP reference 0.00133, ridge 0.00129:
+
+| Variant | lr | Val MSE |
+|---|---|---|
+| 1 layer, next, none (= 10.9 GNN) | 3e-2 | 0.00135 ± 0.00002 |
+| 1 layer, current, pa | 3e-2 | 0.00137 ± 0.00002 |
+| 1 layer, next, pa | 3e-2 | 0.00138 ± 0.00000 |
+| 1 layer, current, none | 3e-2 | 0.00138 ± 0.00001 |
+| 1 layer, next, pa | 1e-2 | 0.00144 ± 0.00005 |
+| 1 layer, current, pa | 1e-2 | 0.00149 ± 0.00001 |
+| 2 layers, current, pa | 1e-2 | 0.00158 ± 0.00007 |
+| 2 layers, current, none | 1e-2 | 0.00166 ± 0.00015 |
+
+**Test, 5 seeds**, 1 layer, current, pa (`final-gnn1-cur-pa`): **0.00131 ± 0.00004** (0.76× mean baseline).
+- vs linear −0.00017 [−0.00030, −0.00005], **significant**; vs ridge +0.00006 [−0.00003, +0.00015], tie.
+- vs MLP +0.00001 [−0.00007, +0.00009], tie; vs `final-gnn1` (next-season edges, unweighted) −0.00003 [−0.00008, +0.00003], tie.
+
+Conclusions:
+- **Removing the target-season leakage costs nothing measurable.** The next-season edges weren't what the GNN relied on.
+- **PA weighting barely matters** for 1 layer. It helps 2 layers somewhat (0.00166 → 0.00158, steadier across seeds), but 2 layers are still clearly worse.
+- **The graph still adds nothing over the MLP**, with or without these changes.
+- **New defaults:** `edge_season = "current"`, `edge_weight = "pa"` (no leakage, same accuracy). Default `pipeline` reproduces `final-gnn1-cur-pa-s42` exactly.

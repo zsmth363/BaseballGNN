@@ -44,6 +44,7 @@ SeasonOBPModel(num_pitchers, num_batters, pitcher_in, batter_in,
 | `hidden` | int | conv and MLP width |
 | `num_layers` | int | number of `HeteroConv` layers; **0 = no message passing** (an MLP on batter features) |
 | `dropout` | float | applied after each conv layer (and to the MLP input when `num_layers=0`) |
+| `weighted` | bool | False: `SAGEConv` (unweighted neighbor mean). True: `GraphConv(aggr="add")` fed `data.edge_weight_dict`, a PA-weighted mean since weights sum to 1 per node [04.12]. `build_model` sets it from `data.edge_weight == "pa"` |
 
 **Layers**
 - `pitcher_emb`, `batter_emb`: `Embedding(N, embed_dim)` (only if `embed_dim > 0`)

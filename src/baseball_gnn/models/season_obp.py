@@ -1,4 +1,4 @@
-from torch_geometric.nn import HeteroConv, SAGEConv
+from torch_geometric.nn import GraphConv, HeteroConv, SAGEConv
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -15,6 +15,9 @@ class SeasonOBPModel(nn.Module):
         hidden: width of the conv layers and the prediction MLP.
         num_layers: number of HeteroConv layers; 0 skips message passing (an MLP on batter features).
         dropout: dropout probability applied after each conv layer and before the prediction MLP.
+        weighted: if True, each conv is a GraphConv with sum aggregation over the graph's
+            `edge_weight` (normalized per destination node, so it is a weighted mean of neighbors);
+            if False, SAGEConv with an unweighted mean. Same root + neighbor structure either way.
 
     Parameter names (conv1, conv2, pitcher_emb, batter_emb, batter_mlp.0/.2) match the original
     two-layer model, so its checkpoints still load with num_layers=2, dropout=0.
@@ -22,8 +25,9 @@ class SeasonOBPModel(nn.Module):
 
     def __init__(self, num_pitchers, num_batters,
                  pitcher_in, batter_in,
-                 embed_dim=16, hidden=64, num_layers=2, dropout=0.0):
+                 embed_dim=16, hidden=64, num_layers=2, dropout=0.0, weighted=False):
         super().__init__()
+        self.weighted = weighted
         self.embed_dim = embed_dim
         self.num_layers = num_layers
         self.dropout = dropout
@@ -36,9 +40,13 @@ class SeasonOBPModel(nn.Module):
         # GNN layers, registered as conv1, conv2, ...
         p_dim, b_dim = pitcher_in + embed_dim, batter_in + embed_dim
         for i in range(num_layers):
+            if weighted:
+                layer = lambda i_dim, o_dim: GraphConv((i_dim, o_dim), hidden, aggr="add")
+            else:
+                layer = lambda i_dim, o_dim: SAGEConv((i_dim, o_dim), hidden)
             conv = HeteroConv({
-                ("pitcher","obp","batter"): SAGEConv((p_dim, b_dim), hidden),
-                ("batter","rev_obp","pitcher"): SAGEConv((b_dim, p_dim), hidden),
+                ("pitcher","obp","batter"): layer(p_dim, b_dim),
+                ("batter","rev_obp","pitcher"): layer(b_dim, p_dim),
             }, aggr="mean")
             self.add_module(f"conv{i + 1}", conv)
             p_dim = b_dim = hidden
@@ -63,8 +71,9 @@ class SeasonOBPModel(nn.Module):
             b = torch.cat([b, self.batter_emb(b_idx)],  dim=1)
 
         x_dict = {"pitcher": p, "batter": b}
+        extra = {"edge_weight_dict": data.edge_weight_dict} if self.weighted else {}
         for i in range(self.num_layers):
-            x_dict = getattr(self, f"conv{i + 1}")(x_dict, data.edge_index_dict)
+            x_dict = getattr(self, f"conv{i + 1}")(x_dict, data.edge_index_dict, **extra)
             x_dict = {k: F.dropout(torch.relu(v), self.dropout, self.training) for k, v in x_dict.items()}
 
         return x_dict

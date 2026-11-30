@@ -19,6 +19,8 @@ class DataConfig:
     test_season: str = "2023"
     label_all_train_seasons: bool = False   # one labeled graph per train season (False: last season only)
     clip_z: float = 0.0                     # clip standardized features to +/- this; 0 = off
+    edge_season: str = "next"               # "next": season s+1 matchups (legacy); "current": season s [04.12]
+    edge_weight: str = "none"               # "none": unweighted mean; "pa": PA-weighted mean of neighbors [04.12]
 
 
 @dataclass

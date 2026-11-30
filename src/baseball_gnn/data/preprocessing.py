@@ -143,8 +143,9 @@ def fill_missing_features(df):
 
 def create_edge_tuples(pitching_df: pd.DataFrame, batting_df: pd.DataFrame, seq_df: pd.DataFrame):
     """
-    Matchup edges (pitcher, obp, batter) for every pool pitcher-batter pair with at least one
-    plate appearance that counts toward OBP.
+    Matchup edges (pitcher, obp, batter, pa) for every pool pitcher-batter pair with at least one
+    plate appearance that counts toward OBP. `pa` is that pair's OBP denominator (plate
+    appearances counted toward OBP), used as the edge weight with data.edge_weight = "pa".
 
     A plate appearance is one (pitcher, batter, game_pk, at_bat_number); its outcome is `events`
     on its last pitch. OBP = on-base PAs / PAs in the OBP denominator. Rows come out in
@@ -183,7 +184,8 @@ def create_edge_tuples(pitching_df: pd.DataFrame, batting_df: pd.DataFrame, seq_
 
     return pd.DataFrame({"pitcher": counts.pitcher.to_numpy(),
                          "obp": (counts.num / counts.den).to_numpy(),
-                         "batter": counts.batter.to_numpy()})
+                         "batter": counts.batter.to_numpy(),
+                         "pa": counts.den.to_numpy().astype("int64")})
 
 
 if __name__ == "__main__":

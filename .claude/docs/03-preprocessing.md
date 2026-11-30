@@ -69,7 +69,7 @@ Builds matchup edges: the OBP each batter had against each pitcher in one season
 | `batting_df` | `DataFrame` | output of 03.3 for batters (uses `ID`) |
 | `seq_df` | `DataFrame` | Statcast pitch-level rows for the season |
 
-**Returns:** `DataFrame` with columns `["pitcher", "obp", "batter"]`, one row per pool pitcher–batter pair
+**Returns:** `DataFrame` with columns `["pitcher", "obp", "batter", "pa"]`, one row per pool pitcher–batter pair
 that met at least once and had a countable plate appearance. Rows are ordered by `pitching_df` order, then `batting_df` order.
 
 **Method (vectorized):** keep rows where both players are in the pool. A plate appearance is a
@@ -79,6 +79,8 @@ Then sum per pair:
 - Denominator: an at-bat event list (strikeout, outs, hits, errors, fielder's choice, double/triple
   plays, and `ejection`), plus walks, HBP, `sac_fly`, and `sac_fly_double_play`
 - A pair with denominator 0 is logged and skipped.
+- `pa` = the pair's denominator (plate appearances counted toward OBP), the edge weight for `data.edge_weight = "pa"` [04.12].
+  2023: median 2 PA per pair, 36% of pairs have 1 PA, 87% have ≤ 3, 0.3% have ≥ 10; 63% of edge OBPs are exactly 0 or 1.
 
 This gives the same output as the old per-pair loop (checked on 2016 and 2023), but takes about 0.1 s per season instead of 13–24 s,
 and its cost doesn't grow with pitchers × batters. All game types in the pitch file count (spring training and

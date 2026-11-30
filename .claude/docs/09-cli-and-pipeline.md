@@ -50,7 +50,7 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 | `--seeds SEED...` | one run per seed, named `<name>-s<seed>` (name defaults to a timestamp); overrides `--seed` |
 | `--epochs` (max), `--lr`, `--weight-decay`, `--patience`, `--device {auto,cpu,cuda}` | `training.*` |
 | `--num-layers`, `--hidden`, `--embed-dim`, `--dropout` | `model.*` |
-| `--train-seasons YEAR...`, `--val-season`, `--test-season`, `--clip-z` | `data.*` |
+| `--train-seasons YEAR...`, `--val-season`, `--test-season`, `--clip-z`, `--edge-season {next,current}`, `--edge-weight {none,pa}` | `data.*` |
 | `--all-seasons` / `--no-all-seasons` | `data.label_all_train_seasons` |
 | `--current-obp` / `--no-current-obp` | `features.include_current_obp` |
 | `--per-pa-rates` / `--no-per-pa-rates` | `features.per_pa_rates` |
@@ -73,6 +73,8 @@ catches `FileExistsError` (run name taken), `FileNotFoundError` (no runs yet), a
 | `data.train_seasons` / `val_season` / `test_season` | 2015–2021 / 2022 / 2023 | same | feature seasons; targets are the next season |
 | `data.label_all_train_seasons` | **true** | false | one labeled graph per training season (2,800 labels; 585 on the old data) vs. only the last season's [04.2] |
 | `data.clip_z` | **5.0** | 0.0 | clip standardized features to ±this; 0 = off [04.8] |
+| `data.edge_season` | **"current"** | "next" | season-*s* matchups (no target-season information) vs. season *s+1* [04.12] |
+| `data.edge_weight` | **"pa"** | "none" | plate-appearance-weighted vs. plain mean over neighbors [04.12] |
 | `features.include_current_obp` | **true** | false | [04.11] |
 | `features.per_pa_rates` | **true** | false | [04.11] |
 | `model.num_layers` | **1** | 2 | conv layers; 0 = MLP on batter features [05.2]. 0 and 1 tie on the current data [10.9] |

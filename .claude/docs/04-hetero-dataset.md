@@ -12,6 +12,7 @@
 - 04.9 Input file formats (`data/gnn_data_long/`)
 - 04.10 Sizes with the default split
 - 04.11 Batter feature options: `batter_feature_frame`, `batter_feature_names`
+- 04.12 Edge options: `edge_season`, `edge_weight` (`set_pa_edge_weights`)
 
 ---
 
@@ -27,7 +28,9 @@ Every graph is a `torch_geometric.data.HeteroData`:
 | `["batter"].y` | `[num_batters]` float32 | **next-season OBP** (0 where unknown) |
 | `["batter"].mask` | `[num_batters]` float32 0/1 | 1 if the batter has features this season **and** a target next season |
 | `["pitcher","obp","batter"].edge_index` | `[2, E]` long | matchup edges (row 0 = pitcher index, row 1 = batter index) |
-| `["pitcher","obp","batter"].y` | `[E]` float32 | matchup OBP; set on single-season graphs only, not the train graph |
+| `["pitcher","obp","batter"].y` | `[E]` float32 | matchup OBP; set on single-season graphs only, not the train graph. **Not used by `SeasonOBPModel`** |
+| `["pitcher","obp","batter"].pa` | `[E]` float32 | plate appearances per pair (1 for files without a `pa` column); single-season graphs |
+| `[...].edge_weight` (both edge types) | `[E]` float32 | only with `edge_weight="pa"`: PA normalized per destination node (sums to 1) [04.12] |
 | `["batter","rev_obp","pitcher"].edge_index` | `[2, E]` long | the same edges reversed, so messages flow both ways |
 
 Node count is **global** across all loaded seasons (see 04.7 mappings). Every graph has the same
@@ -67,7 +70,7 @@ Builds the training graph.
 **Returns:** `HeteroData`. This calls `build_season_graph` once more for the last season than
 needed, so each training season's CSVs are read about twice.
 
-## 04.4 `build_season_graph(season, path, pmapping, bmapping, features=None)`
+## 04.4 `build_season_graph(season, path, pmapping, bmapping, features=None, edge_season="next", edge_weight="none")`
 
 | Arg | Type | Meaning |
 |---|---|---|
@@ -78,7 +81,7 @@ needed, so each training season's CSVs are read about twice.
 Files used (by substring):
 - features: `*{season}*pitching*`, `*{season}*batting*`
 - batter targets: `*{season+1}*batting*` (its `OBP` column)
-- edges: `*{season+1}*obp*` (next season's matchups)
+- edges: `*{season}*obp*` with `edge_season="current"` (default config), or `*{season+1}*obp*` with `"next"` (legacy, dataclass default) [04.12]
 
 **Returns:** `(data, pmask, bmask)`: the `HeteroData` described in 04.1, plus the pitcher and
 batter masks (same tensors as `data[...].mask`).
@@ -147,7 +150,8 @@ Produced by `preprocessing.py` [03.1] for the player pool (PA/IP ≥ `MIN_PA`/`M
 
 ## 04.10 Sizes with the default split
 
-1,081 pitchers and 1,448 batters in the global mapping. Edges: train 329,647 (7 season graphs) / val 65,522 / test 64,327.
+1,081 pitchers and 1,448 batters in the global mapping. Edges with `edge_season="current"` (default): train 322,502 (7 season graphs) /
+val 56,785 / test 65,522. With `"next"`: 329,647 / 65,522 / 64,327.
 Labeled batters (`label_all_train_seasons`): train 2,800 / val 423 / test 420.
 (Old qualified FanGraphs data: 236 pitchers, 438 batters, edges 25,519 / 3,941 / 4,831.)
 Labeled batters (mask = 1): train 83 / val 86 / test 84.
@@ -168,3 +172,18 @@ CSV DataFrame. `features` is any object with bool attributes `include_current_ob
 
 **`batter_feature_names(path, season, features=None)`**: the column names of that table for a
 season's batting file, i.e. the `batter.x` column order. Used to label feature importance [07.4].
+
+## 04.12 Edge options: `edge_season`, `edge_weight`
+
+Both are `data.*` settings [09.3], passed by `load_all_data` to every graph builder. The dataclass defaults (`"next"`, `"none"`) keep
+older checkpoints and configs reproducible. `configs/default.toml` uses `"current"` and `"pa"` [10.10].
+
+- **`edge_season`**: which season's matchups connect the nodes of the graph for feature season *s*.
+  - `"next"` (legacy): season *s+1*, the season being predicted. The graph then tells the model whom each batter will face in the
+    target season, which you can't know when forecasting. Some edge pitchers have no season-*s* features (zero rows).
+  - `"current"`: season *s*, the same season as the features, all known at prediction time. Every edge joins two players with features.
+- **`edge_weight`**:
+  - `"none"`: no edge weights. `SAGEConv` takes the plain mean of neighbor features, so a pitcher faced once counts as much as one faced 15 times.
+  - `"pa"`: `set_pa_edge_weights(data, pa)` sets `edge_weight` = PA / (total PA into the destination node) on both edge types.
+    Batters are normalized over the pitchers they faced, and pitchers over the batters they faced. The model then uses `GraphConv` with sum
+    aggregation, which makes it a PA-weighted mean [05.2]. In the legacy multi-season graph, weights are normalized after concatenating seasons.
