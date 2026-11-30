@@ -209,7 +209,7 @@ the final comparison. Runs are `runs/tune-L*` and `runs/final-*`. (The older `ru
 
 **Stage 1: learning rate × layers** (hidden 16, dropout 0.2, wd 1e-2, patience 100):
 
-| layers \ lr | 3e-3 | 1e-2 | 3e-2 |
+| layers (rows) / lr (columns) | 3e-3 | 1e-2 | 3e-2 |
 |---|---|---|---|
 | 0 (MLP) | 0.00134 ± 0.00001 | 0.00133 ± 0.00004 | **0.00132 ± 0.00003** |
 | 1 | 0.00144 ± 0.00002 | 0.00142 ± 0.00002 | **0.00135 ± 0.00002** |
