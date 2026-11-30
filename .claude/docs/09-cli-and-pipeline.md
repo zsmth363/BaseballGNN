@@ -71,18 +71,18 @@ catches `FileExistsError` (run name taken), `FileNotFoundError` (no runs yet), a
 |---|---|---|---|
 | `seed` | 42 | 42 | [06.1] |
 | `data.train_seasons` / `val_season` / `test_season` | 2015–2021 / 2022 / 2023 | same | feature seasons; targets are the next season |
-| `data.label_all_train_seasons` | **true** | false | one labeled graph per training season (585 labels) vs. only the last season's (83) [04.2] |
+| `data.label_all_train_seasons` | **true** | false | one labeled graph per training season (2,800 labels; 585 on the old data) vs. only the last season's [04.2] |
 | `data.clip_z` | **5.0** | 0.0 | clip standardized features to ±this; 0 = off [04.8] |
 | `features.include_current_obp` | **true** | false | [04.11] |
 | `features.per_pa_rates` | **true** | false | [04.11] |
-| `model.num_layers` | 2 | 2 | conv layers; 0 = MLP on batter features [05.2] |
+| `model.num_layers` | **1** | 2 | conv layers; 0 = MLP on batter features [05.2]. 0 and 1 tie on the current data [10.9] |
 | `model.hidden` | **16** | 64 | conv/MLP width |
 | `model.embed_dim` | **0** | 16 | per-player embedding; 0 = none |
 | `model.dropout` | **0.2** | 0.0 | |
 | `training.epochs` | **1000** | 149 | maximum epochs |
-| `training.lr` | **1e-3** | 1e-4 | AdamW learning rate |
+| `training.lr` | **3e-2** | 1e-4 | AdamW learning rate (1e-3 until 2026-11-29; underfits on the PA ≥ 50 data [10.9]) |
 | `training.weight_decay` | **1e-2** | 0.0 | AdamW decoupled weight decay |
-| `training.patience` | **50** | 0 | early stopping; 0 = off [09.4] |
+| `training.patience` | **100** | 0 | early stopping; 0 = off [09.4] |
 | `training.device` | auto | auto | `auto`, `cpu`, `cuda` |
 | `evaluation.top_n_features` | 20 | 20 | bars in the importance chart |
 

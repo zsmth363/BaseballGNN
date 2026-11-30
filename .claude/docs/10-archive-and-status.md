@@ -9,6 +9,7 @@
 - 10.6 Model setup experiment (regularization, early stopping, all-season labels)
 - 10.7 Evaluation harness: 5 seeds, ridge reference, bootstrap intervals
 - 10.8 Switch to MLB data sources and the PA/IP ≥ 50 pool (current data)
+- 10.9 Re-tuning on the current data (sweep, 5-seed test comparison, new defaults)
 
 ---
 
@@ -83,8 +84,10 @@ highly, which suggests noise rather than real signal.
 - ~~Regularization, early stopping, scaler fit on present rows~~ Done [10.6].
 - Edge-level training loop for the matchup models [05.3–05.4].
 - ~~Re-enable the preprocessing writes; PA/IP ≥ 50 pool; new data sources~~ Done [03.7, 02.6, 10.8].
-- **Re-tune on the new data** [10.8]: the old defaults (lr 1e-3) underfit. Start from lr 1e-2, compare MLP vs GNN depths
-  over 5 seeds, then rerun `feature-pca` [11] on the new features.
+- ~~Re-tune on the new data~~ Done [10.9]. The MLP and the 1-layer GNN significantly beat linear, tie ridge, and tie each other.
+- **Beat ridge / show graph value.** Ideas: add `xOBP`-style features and the residual-on-ridge model (start from the ridge fit,
+  learn a correction); use season-*s* edges [10.2]; weight edges by PA count (most pairs meet only a few times, so edge OBP is noisy);
+  scale the 2020 minimums [10.2]. Rerun `feature-pca` [11] on the new features and save it to `analysis/`.
 
 ## 10.5 Batter feature experiment (current OBP, per-PA rates)
 
@@ -197,3 +200,36 @@ First single-seed checks (seed 42, default split, test season 2023 → target 20
 - The intervals are about 2.5× narrower relative to MSE than with 84 test batters.
 - Feature check (`feature-pca`, train seasons 2015–2021, smoke test only; not saved to `analysis/`): the top correlations with next-season OBP are
   `xOBP` (r 0.548), `xwOBA` (0.528), `wOBA` (0.51), `OPS+` (0.50), and current `OBP` (0.533). xOBP is the first input that beats current OBP.
+
+## 10.9 Re-tuning on the current data (2026-11-29, branch `retune-mlb-data`)
+
+Selection used **validation MSE only** (season 2022, 423 batters), mean over seeds 42/1/2. The test season was touched only in
+the final comparison. Runs are `runs/tune-L*` and `runs/final-*`. (The older `runs/tune-l2h16*`, `tune-mlp`, `tune-big`,
+`tune-legacy` are from the old FanGraphs data.) Reference val MSE: ridge 0.00129, linear 0.00153, mean 0.00180.
+
+**Stage 1: learning rate × layers** (hidden 16, dropout 0.2, wd 1e-2, patience 100):
+
+| layers \ lr | 3e-3 | 1e-2 | 3e-2 |
+|---|---|---|---|
+| 0 (MLP) | 0.00134 ± 0.00001 | 0.00133 ± 0.00004 | **0.00132 ± 0.00003** |
+| 1 | 0.00144 ± 0.00002 | 0.00142 ± 0.00002 | **0.00135 ± 0.00002** |
+| 2 | 0.00185 ± 0.00028 | 0.00159 ± 0.00012 | 0.00161 ± 0.00018 |
+
+**Stage 2: width, dropout, weight decay** around the two leaders. Nothing improved: MLP h32 0.00134, h64 0.00139,
+h64 + dropout 0.4 0.00133, wd 0.1 0.00134. 1-layer h32 0.00143, h64 + dropout 0.4 0.00137, wd 0.1 0.00137, lr 1e-1 0.00180 (diverges).
+Both model types sit at about 0.00133–0.00137.
+
+**Final: 5 seeds, test season 2023 → 2024, 420 batters** (mean baseline 0.00173, linear 0.00149, ridge 0.00125):
+
+| Model | Val MSE | Test MSE | vs mean | Δ vs linear [95% CI] | Δ vs ridge [95% CI] |
+|---|---|---|---|---|---|
+| MLP (0 layers, h16, lr 1e-2) `final-mlp` | 0.00133 ± 0.00004 | **0.00130 ± 0.00004** | 0.75× | **−0.00018 [−0.00030, −0.00007]** | +0.00005 [−0.00001, +0.00011] |
+| GNN (1 layer, h16, lr 3e-2) `final-gnn1` | 0.00137 ± 0.00003 | 0.00134 ± 0.00003 | 0.78× | **−0.00015 [−0.00026, −0.00003]** | +0.00009 [+0.00000, +0.00018] |
+
+- **Both significantly beat the linear reference** (current OBP only) on all 5 seeds. That never happened on the old data [10.7].
+- **Neither beats ridge.** The MLP ties it, and the GNN is slightly worse (its CI just reaches 0). Even a 5-seed MLP ensemble
+  (0.00127) ties ridge: Δ +0.00002 [−0.00003, +0.00007].
+- **No evidence the graph helps:** GNN − MLP = +0.00004 [−0.00003, +0.00011] (pooled over GNN seeds against the seed-averaged MLP error).
+  Deeper graphs (2 layers) are clearly worse and less stable with 50–65k edges per season.
+- **New defaults** in `configs/default.toml`: `num_layers = 1`, `lr = 3e-2`, `patience = 100` (the best GNN). `baseball-gnn pipeline`
+  with defaults reproduces `final-gnn1-s42` exactly (test 0.00131). The old default (2 layers, lr 1e-3) did worse than the mean on this data.
