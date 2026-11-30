@@ -88,8 +88,10 @@ their plate appearances (`create_edge_tuples`, vectorized) **[03.4]**.
 `data/hetero_dataset.py` turns `data/gnn_data_long/` into PyG `HeteroData` graphs with node types
 `pitcher` and `batter` and edge types `("pitcher","obp","batter")` plus the reverse
 `("batter","rev_obp","pitcher")` **[04.1]**. `load_all_data` is the entry point **[04.2]**. A
-season graph uses season *s* features, **season *s+1* OBP as the batter target**, and season *s+1*
-matchup edges **[04.4–04.5]**. The training graph uses the last training season's features and
+season graph uses season *s* features and **season *s+1* OBP as the batter target** **[04.4–04.5]**. Its matchup edges
+come from season *s* (`data.edge_season = "current"`, default config) or *s+1* (`"next"`, legacy, leaks the target season). With
+`data.edge_weight = "pa"` (default) neighbors are averaged by plate appearances **[04.12]**. By default (`label_all_train_seasons`) there is one
+labeled graph per training season. The legacy single training graph uses the last training season's features and
 targets with edges from all training seasons **[04.3]**. `batter.mask` = 1 only for batters with
 features in *s* and a target in *s+1*. `scale_graph_features` fits `StandardScaler`s on the train
 graph only **[04.8]**. File formats are in **[04.9]**.
@@ -157,7 +159,7 @@ counts as better only if the CI upper bound is below 0 **[12.7]**.
 
 ### Archive, caveats, status → [10]
 `archive/` holds the first prototypes (homogeneous GAT hit predictor, etc.) **[10.1]**. Known
-modeling caveats such as target-season edges in the graph **[10.2]**. Current result: with the default setup (all-season
+modeling caveats (target-season edges, now fixed by default) **[10.2]**. Current result: with the default setup (all-season
 labels, small regularized GNN, early stopping) the model beats predicting the mean (test 0.69×)
 but only ties a one-variable linear regression on current OBP **[10.6]**. Over 5 seeds with bootstrap
 intervals it ties both linear and ridge; ridge is the stronger reference on validation, and 84 test
@@ -165,7 +167,8 @@ batters make intervals ≈ ±0.00012 **[10.7]**. Earlier setups and the
 feature experiment are in **[10.3]**, **[10.5]**. **All of that is on the old qualified FanGraphs data.** On the current data
 (MLB sources, PA/IP ≥ 50, 420 test batters) after re-tuning, the new default (1-layer GNN, lr 3e-2) and the MLP both **significantly
 beat linear** over 5 seeds (test 0.00134 / 0.00130 vs 0.00149). Both **tie ridge** (0.00125), and the GNN ties the MLP, so the graph
-has shown no value yet **[10.8, 10.9]**.
+has shown no value yet **[10.8, 10.9]**. Graphs now default to season-*s* matchup edges (no target-season leakage) with plate-appearance
+edge weights; that changed nothing measurable (test 0.00131) **[04.12, 10.10]**.
 
 ## Common commands
 

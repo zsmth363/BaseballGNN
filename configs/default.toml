@@ -12,6 +12,8 @@ val_season = "2022"
 test_season = "2023"
 label_all_train_seasons = true   # one labeled graph per training season (2,800 labels vs ~400)
 clip_z = 5.0                     # clip standardized features to +/- this; 0 = off
+edge_season = "current"          # matchups for a season-s graph: "current" = s (known at prediction time), "next" = s+1 (legacy, leaks) [10.10]
+edge_weight = "pa"               # "pa" = plate-appearance-weighted mean of neighbors, "none" = unweighted [10.10]
 
 [features]
 include_current_obp = true    # keep this season's OBP as a batter input (target is next season's)

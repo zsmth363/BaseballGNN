@@ -1,5 +1,6 @@
 import torch
 from torch_geometric.data import HeteroData
+from torch_geometric.utils import scatter
 import os
 import numpy as np
 import pandas as pd
@@ -42,7 +43,12 @@ def batter_feature_names(path, season, features=None):
     return list(batter_feature_frame(pd.read_csv(os.path.join(path, files[0])), features).columns)
 
 
-def load_all_data(path, train_seasons, val_season, test_season, features=None, label_all_seasons=False):
+EDGE_SEASONS = ("next", "current")
+EDGE_WEIGHTS = ("none", "pa")
+
+
+def load_all_data(path, train_seasons, val_season, test_season, features=None, label_all_seasons=False,
+                  edge_season="next", edge_weight="none"):
     """
     Build the training graphs, validation graph, and test graph with shared global ID mappings.
 
@@ -52,10 +58,18 @@ def load_all_data(path, train_seasons, val_season, test_season, features=None, l
             labeled. If False (legacy), training uses a single graph with the last training
             season's features and targets plus edges from all training seasons
             (build_multi_season_graph).
+        edge_season: "next" (legacy) builds the graph for feature season s from season s+1 matchups,
+            the season being predicted. "current" uses season s matchups, known at prediction time.
+        edge_weight: "none" leaves edges unweighted (mean over neighbors). "pa" stores, per edge type,
+            each edge's plate appearances normalized over the destination node's incoming edges
+            (`edge_weight`, summing to 1 per node), for a PA-weighted mean [04.12].
 
     Returns:
         (train_graphs: list[HeteroData], val_graph, test_graph, pmapping, bmapping)
     """
+    if edge_season not in EDGE_SEASONS or edge_weight not in EDGE_WEIGHTS:
+        raise ValueError(f"edge_season must be one of {EDGE_SEASONS} and edge_weight one of {EDGE_WEIGHTS}")
+    opts = dict(edge_season=edge_season, edge_weight=edge_weight)
     seasons = train_seasons + [val_season, test_season, str(int(test_season)+1)] # Need to include ids for the target season of the test graph
     all_files = [_ for _ in os.listdir(path) if any(season in _ for season in seasons)]
 
@@ -64,17 +78,18 @@ def load_all_data(path, train_seasons, val_season, test_season, features=None, l
 
     # Build training graph(s)
     if label_all_seasons:
-        train_graphs = [build_season_graph(s, path, pmapping, bmapping, features)[0] for s in train_seasons]
+        train_graphs = [build_season_graph(s, path, pmapping, bmapping, features, **opts)[0] for s in train_seasons]
     else:
-        train_graphs = [build_multi_season_graph(train_seasons, path, pmapping, bmapping, features)]
+        train_graphs = [build_multi_season_graph(train_seasons, path, pmapping, bmapping, features, **opts)]
 
     # Build validation & test graphs (single-season)
-    val_graph, _, _  = build_season_graph(val_season, path, pmapping, bmapping, features)
-    test_graph, _, _  = build_season_graph(test_season, path, pmapping, bmapping, features)
+    val_graph, _, _  = build_season_graph(val_season, path, pmapping, bmapping, features, **opts)
+    test_graph, _, _  = build_season_graph(test_season, path, pmapping, bmapping, features, **opts)
 
     return train_graphs, val_graph, test_graph, pmapping, bmapping
 
-def build_multi_season_graph(seasons, path, pmapping, bmapping, features=None):
+def build_multi_season_graph(seasons, path, pmapping, bmapping, features=None, edge_season="next",
+                             edge_weight="none"):
 
     num_pitchers = len(pmapping)
     num_batters  = len(bmapping)
@@ -85,7 +100,7 @@ def build_multi_season_graph(seasons, path, pmapping, bmapping, features=None):
     # ------------------------------------
     last_season = seasons[-1]
     last_graph, last_pmask, last_bmask  = build_season_graph(
-        last_season, path, pmapping, bmapping, features
+        last_season, path, pmapping, bmapping, features, edge_season=edge_season
     )
     pitcher_x = last_graph["pitcher"].x
     batter_x  = last_graph["batter"].x
@@ -96,11 +111,12 @@ def build_multi_season_graph(seasons, path, pmapping, bmapping, features=None):
     # 2. Concatenate edges from ALL training seasons
     # ------------------------------------
     edge_list = []
-    attr_list = []
+    pa_list = []
 
     for season in seasons:
-        g, _, _ = build_season_graph(season, path, pmapping, bmapping, features)
+        g, _, _ = build_season_graph(season, path, pmapping, bmapping, features, edge_season=edge_season)
         edge_list.append(g["pitcher", "obp", "batter"].edge_index)
+        pa_list.append(g["pitcher", "obp", "batter"].pa)
 
     all_edge_index = torch.cat(edge_list, dim=1)
     # all_edge_attr  = torch.cat(attr_list, dim=0)
@@ -118,16 +134,19 @@ def build_multi_season_graph(seasons, path, pmapping, bmapping, features=None):
 
     data["pitcher", "obp", "batter"].edge_index = all_edge_index
     data["batter", "rev_obp", "pitcher"].edge_index = all_edge_index.flip(0)
+    if edge_weight == "pa":
+        set_pa_edge_weights(data, torch.cat(pa_list))
 
     return data
 
-def build_season_graph(season, path, pmapping, bmapping, features=None):
+def build_season_graph(season, path, pmapping, bmapping, features=None, edge_season="next", edge_weight="none"):
 
     pitching_files = [f for f in os.listdir(path) if season in f and "pitching" in f]
     batting_files  = [f for f in os.listdir(path) if season in f and "batting"  in f]
     next_season = str(int(season)+1)
     next_batting_files = [f for f in os.listdir(path) if next_season in f and "batting" in f] # next-season OBP is the batter target
-    obp_files      = [f for f in os.listdir(path) if next_season in f and "obp"      in f] # Need to use the obp of the next season as targets
+    edge_file_season = next_season if edge_season == "next" else season  # see load_all_data
+    obp_files      = [f for f in os.listdir(path) if edge_file_season in f and "obp" in f]
 
     data = HeteroData()
 
@@ -141,12 +160,15 @@ def build_season_graph(season, path, pmapping, bmapping, features=None):
     data["batter"].mask = bmask
 
     # Build edges
-    edge_index, edge_attr = load_edges(obp_files, path, pmapping, bmapping)
+    edge_index, edge_attr, edge_pa = load_edges(obp_files, path, pmapping, bmapping)
     data["pitcher", "obp", "batter"].edge_index = edge_index
     data["pitcher", "obp", "batter"].y = edge_attr
+    data["pitcher", "obp", "batter"].pa = edge_pa
 
     # Add reverse edges
     data["batter", "rev_obp", "pitcher"].edge_index = edge_index.flip(0).clone()
+    if edge_weight == "pa":
+        set_pa_edge_weights(data, edge_pa)
 
     return data, pmask, bmask
 
@@ -216,8 +238,10 @@ def load_pitcher_features(files, path, mapping, feature_dim):
 
 def load_edges(files, path, pmapping, bmapping):
 
+    """Returns (edge_index [2, E], edge OBP [E], edge PA [E]); PA is 1 for files without a `pa` column."""
     edge_list = []
     attr_list = []
+    pa_list = []
 
     for f in files:
         df = pd.read_csv(os.path.join(path, f))
@@ -226,15 +250,31 @@ def load_edges(files, path, pmapping, bmapping):
 
         edge_list.append(df[["pitcher", "batter"]].values)
         attr_list.append(df["obp"].values)
+        pa_list.append(df["pa"].values if "pa" in df.columns else np.ones(len(df)))
 
     if len(edge_list) == 0:
         # No edges; return empty tensor
-        return torch.zeros((2,0), dtype=torch.long), torch.zeros((0,), dtype=torch.float32)
+        return (torch.zeros((2,0), dtype=torch.long), torch.zeros((0,), dtype=torch.float32),
+                torch.zeros((0,), dtype=torch.float32))
 
     edge_index = torch.tensor(np.vstack(edge_list), dtype=torch.long).T
     edge_attr  = torch.tensor(np.concatenate(attr_list), dtype=torch.float32)
+    edge_pa    = torch.tensor(np.concatenate(pa_list), dtype=torch.float32)
 
-    return edge_index, edge_attr
+    return edge_index, edge_attr, edge_pa
+
+
+def set_pa_edge_weights(data, pa):
+    """
+    Set `edge_weight` on both edge types: each edge's PA divided by the total PA over the
+    destination node's incoming edges, so a node's weights sum to 1 and a sum over neighbors is a
+    PA-weighted mean (pitcher->batter normalized per batter, batter->pitcher per pitcher).
+    """
+    for edge_type in [("pitcher", "obp", "batter"), ("batter", "rev_obp", "pitcher")]:
+        ei = data[edge_type].edge_index
+        dst = ei[1]
+        total = scatter(pa, dst, dim=0, dim_size=data[edge_type[2]].num_nodes, reduce="sum")
+        data[edge_type].edge_weight = pa / total[dst]
 
 def build_global_mappings(all_files, path):
     p_ids = set()
