@@ -1,7 +1,8 @@
 # Default run configuration. Copy this file to make an experiment variant and pass it with
 #   baseball-gnn train --config configs/<name>.toml
 # Any value can also be overridden on the command line (see `baseball-gnn train --help`).
-# Values were chosen by mean validation MSE over 3 seeds (see .claude/docs/10, section 10.6).
+# Values were chosen by mean validation MSE over 3 seeds on the MLB-sources data, PA/IP >= 50
+# (see .claude/docs/10, section 10.9; earlier choices in 10.6).
 
 seed = 42
 
@@ -9,7 +10,7 @@ seed = 42
 train_seasons = ["2015", "2016", "2017", "2018", "2019", "2020", "2021"]
 val_season = "2022"
 test_season = "2023"
-label_all_train_seasons = true   # one labeled graph per training season (585 labels vs 83)
+label_all_train_seasons = true   # one labeled graph per training season (2,800 labels vs ~400)
 clip_z = 5.0                     # clip standardized features to +/- this; 0 = off
 
 [features]
@@ -17,16 +18,16 @@ include_current_obp = true    # keep this season's OBP as a batter input (target
 per_pa_rates = true           # divide batter counting stats by PA (seasons of different length compare)
 
 [model]
-num_layers = 2           # graph conv layers; 0 = MLP on batter features only
+num_layers = 1           # graph conv layers; 0 = MLP on batter features only (ties 1 layer, [10.9])
 hidden = 16              # conv / MLP width
 embed_dim = 0            # learned per-player embedding size; 0 = none
 dropout = 0.2
 
 [training]
 epochs = 1000            # maximum; early stopping usually ends training much sooner
-lr = 1e-3
+lr = 3e-2                # 1e-3 underfits on the PA >= 50 data; 1e-1 diverges
 weight_decay = 1e-2      # AdamW
-patience = 50            # stop after this many epochs without validation improvement; 0 = off
+patience = 100           # stop after this many epochs without validation improvement; 0 = off
 device = "auto"          # "auto", "cpu", or "cuda"
 
 [evaluation]

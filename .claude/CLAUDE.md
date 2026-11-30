@@ -163,8 +163,9 @@ but only ties a one-variable linear regression on current OBP **[10.6]**. Over 5
 intervals it ties both linear and ridge; ridge is the stronger reference on validation, and 84 test
 batters make intervals ≈ ±0.00012 **[10.7]**. Earlier setups and the
 feature experiment are in **[10.3]**, **[10.5]**. **All of that is on the old qualified FanGraphs data.** On the current data
-(MLB sources, PA/IP ≥ 50, 420 test batters), the default config underfits. With lr 1e-2 the MLP significantly beats linear and ties
-ridge, while the GNN trails ridge; re-tuning is open **[10.8]**.
+(MLB sources, PA/IP ≥ 50, 420 test batters) after re-tuning, the new default (1-layer GNN, lr 3e-2) and the MLP both **significantly
+beat linear** over 5 seeds (test 0.00134 / 0.00130 vs 0.00149). Both **tie ridge** (0.00125), and the GNN ties the MLP, so the graph
+has shown no value yet **[10.8, 10.9]**.
 
 ## Common commands
 
