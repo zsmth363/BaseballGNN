@@ -177,6 +177,42 @@ def cmd_compare(args):
         print(f"Saved {args.out} and its _by_variant.csv")
 
 
+def cmd_rolling(args):
+    from baseball_gnn.pipeline import rolling
+    if not args.name:
+        raise SystemExit("rolling needs --name")
+    rolling(_build_config(args), args.test_seasons, args.seeds or [_build_config(args).seed], args.name,
+            first_season=args.first_season)
+    cmd_rolling_compare(argparse.Namespace(names=[args.name], out=None))
+
+
+def cmd_rolling_compare(args):
+    import pandas as pd
+    from baseball_gnn.pipeline import rolling_compare
+    per_fold, pooled, pairwise = rolling_compare(args.names)
+    with pd.option_context("display.width", 200, "display.max_columns", 30, "display.float_format", "{:.5f}".format):
+        print("Per test season (diff_vs_ridge CI over that season's batters and seeds):")
+        print(per_fold.to_string(index=False))
+        print()
+        print("Pooled over test seasons (bootstrap resamples batters within each season, and seeds):")
+        for _, r in pooled.iterrows():
+            parts = [f"{ref}: {r[f'diff_vs_{ref}']:+.5f} [{r[f'{ref}_ci_low']:+.5f}, {r[f'{ref}_ci_high']:+.5f}]"
+                     + ("  significant" if r[f"sig_beats_{ref}"] else "") for ref in ("linear", "ridge")]
+            print(f"  {r['name']}  n={r['n']}  seeds={r['seeds']}  MSE {r['mse']:.5f} "
+                  f"(linear {r['linear_mse']:.5f}, ridge {r['ridge_mse']:.5f})   " + "   ".join(parts))
+        if len(pairwise):
+            print()
+            print("Pairwise (diff = first model MSE - other model MSE):")
+            for _, r in pairwise.iterrows():
+                print(f"  {r['model']} vs {r['vs']}: {r['diff']:+.5f} [{r['ci_low']:+.5f}, {r['ci_high']:+.5f}]"
+                      + ("  significant" if r["significant"] else ""))
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        for label, df in (("per_fold", per_fold), ("pooled", pooled), ("pairwise", pairwise)):
+            df.to_csv(args.out.with_name(f"{args.out.stem}_{label}.csv"), index=False)
+        print(f"Saved {args.out.stem}_{{per_fold,pooled,pairwise}}.csv to {args.out.parent}")
+
+
 def cmd_feature_pca(args):
     from baseball_gnn.feature_analysis import analyze
     from baseball_gnn.paths import ANALYSIS_DIR
@@ -223,6 +259,19 @@ def build_parser():
     p.add_argument("runs", nargs="*", type=Path, help="run directories (default: every tested run in runs/)")
     p.add_argument("--out", type=Path, help="also save the per-run table to this CSV")
     p.set_defaults(func=cmd_compare)
+
+    p = sub.add_parser("rolling", help="rolling-origin evaluation: train/val/test once per test season")
+    _add_config_args(p)
+    p.add_argument("--test-seasons", nargs="+", default=["2019", "2020", "2021", "2022", "2023", "2024"],
+                   metavar="YEAR", help="test (feature) seasons; each trains on FIRST..T-2 and validates on T-1 "
+                                        "(default 2019-2024)")
+    p.add_argument("--first-season", default="2015", help="first training season (default 2015)")
+    p.set_defaults(func=cmd_rolling)
+
+    p = sub.add_parser("rolling-compare", help="pool rolling-origin variants over test seasons; first vs the rest")
+    p.add_argument("names", nargs="+", help="rolling variant names (the --name given to `rolling`)")
+    p.add_argument("--out", type=Path, help="also save <stem>_{per_fold,pooled,pairwise}.csv next to this path")
+    p.set_defaults(func=cmd_rolling_compare)
 
     p = sub.add_parser("feature-pca", help="PCA of batter features vs next-season OBP")
     p.add_argument("--config", type=Path, help="take train seasons from this config (default: configs/default.toml)")

@@ -50,7 +50,7 @@ src/baseball_gnn/
   pipeline.py         train / test steps used by the CLI
   feature_analysis.py PCA / correlation of batter features vs next-season OBP
   evaluation.py       reference models (linear, ridge) and paired bootstrap significance test
-  cli.py, __main__.py `baseball-gnn` command (fetch, preprocess, train, test, pipeline, compare, feature-pca)
+  cli.py, __main__.py `baseball-gnn` command (fetch, preprocess, train, test, pipeline, compare, rolling, rolling-compare, feature-pca)
 configs/              run configuration TOML files (default.toml)
 archive/              early prototypes, not imported by anything
 docs/                 project write-up (milestone PDF)
@@ -126,7 +126,7 @@ Shared light-mode palette and rc style **[08.1]**.
 
 ### CLI, run configuration, and pipeline → [09]
 One command, `baseball-gnn` (or `python -m baseball_gnn`), with subcommands `fetch`, `preprocess`,
-`train`, `test`, `pipeline`, `compare`, `feature-pca` **[09.1–09.2]**. Settings come from `configs/default.toml`, and any
+`train`, `test`, `pipeline`, `compare`, `rolling`, `rolling-compare`, `feature-pca` **[09.1–09.2]**. Settings come from `configs/default.toml`, and any
 value can be overridden with a flag (`--epochs`, `--lr`, `--seed`, `--num-layers`, `--dropout`,
 `--weight-decay`, `--patience`, `--all-seasons`, ...). Every hyperparameter is a config setting,
 and the table of settings with their defaults is in **[09.3]**. `train` writes
@@ -170,6 +170,8 @@ beat linear** over 5 seeds (test 0.00134 / 0.00130 vs 0.00149). Both **tie ridge
 has shown no value yet **[10.8, 10.9]**. Graphs now default to season-*s* matchup edges (no target-season leakage) with plate-appearance
 edge weights; that changed nothing measurable (test 0.00131) **[04.12, 10.10]**. A residual model that learns a correction on top of
 ridge (`model.residual_on = "ridge"`) ties ridge (0.00126 vs 0.00125); its correction is tiny and the graph version ties the MLP version **[10.11]**.
+Rolling-origin evaluation over test seasons 2019–2024 (`baseball-gnn rolling`, 2,396 batter-seasons) confirms it with ~4× narrower intervals:
+residual GNN, residual MLP, and plain MLP tie ridge; the plain GNN blows up on some seeds around the 2020 season and is significantly worse **[12.9, 10.12]**.
 
 ## Common commands
 
@@ -184,6 +186,8 @@ baseball-gnn pipeline --current-obp --per-pa-rates --name both-s42   # feature o
 baseball-gnn compare                      # all tested runs vs the baseline, grouped by variant
 baseball-gnn pipeline --seeds 42 1 2 3 4 --name X   # one run per seed + pooled bootstrap vs references
 baseball-gnn pipeline --num-layers 1 --hidden 32 --dropout 0.3 --name try1   # hyperparameters
+baseball-gnn rolling --name R --seeds 42 1 2 3 4 [config flags]   # test seasons 2019-2024, one train/val/test per season
+baseball-gnn rolling-compare R1 R2 ...    # pooled vs references, R1 vs each other
 baseball-gnn fetch                        # re-download season stats (Stats API + Savant + bWAR), PA/IP >= 50
 baseball-gnn preprocess --min-pa 100      # rebuild data/gnn_data_long/ for a player pool
 ```
