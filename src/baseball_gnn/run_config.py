@@ -35,6 +35,7 @@ class ModelConfig:
     hidden: int = 64          # conv / MLP width
     num_layers: int = 2       # HeteroConv layers; 0 = MLP on batter features (no graph)
     dropout: float = 0.0
+    residual_on: str = "none"  # "ridge": predict a correction to the ridge reference's prediction [05.2]
 
 
 @dataclass

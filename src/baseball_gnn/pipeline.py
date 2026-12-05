@@ -10,7 +10,8 @@ import torch
 
 from baseball_gnn.analysis import feature_embd_analysis, get_batter_feature_names, permutation_importance
 from baseball_gnn.data.hetero_dataset import load_all_data, scale_graphs
-from baseball_gnn.evaluation import REFERENCES, fit_reference_models, paired_bootstrap, reference_predictions
+from baseball_gnn.evaluation import (REFERENCES, fit_reference_models, paired_bootstrap, reference_predictions,
+                                     ridge_node_base)
 from baseball_gnn.models import SeasonOBPModel
 from baseball_gnn.paths import GNN_DATA_DIR, RUNS_DIR
 from baseball_gnn.run_config import RunConfig, to_toml
@@ -62,6 +63,14 @@ def load_graphs(cfg):
         GNN_DATA_DIR, d.train_seasons, d.val_season, d.test_season, features=cfg.features,
         label_all_seasons=d.label_all_train_seasons, edge_season=d.edge_season, edge_weight=d.edge_weight)
     train_mean = float(torch.cat([g["batter"].y[g["batter"].mask == 1] for g in train_graphs]).mean())
+    if cfg.model.residual_on == "ridge":
+        # Offset = ridge reference fit on the same labeled training batter-seasons (in-sample on train)
+        refs = fit_reference_models(label_seasons(cfg), cfg.features, clip_z=d.clip_z)
+        feature_seasons = label_seasons(cfg) if d.label_all_train_seasons else [d.train_seasons[-1]]
+        for g, s in zip([*train_graphs, val_graph, test_graph], [*feature_seasons, d.val_season, d.test_season]):
+            g["batter"].base = ridge_node_base(refs, s, bmapping, cfg.features)
+    elif cfg.model.residual_on != "none":
+        raise ValueError(f"model.residual_on must be 'none' or 'ridge', got {cfg.model.residual_on!r}")
     scale_graphs(train_graphs, [val_graph, test_graph], clip_z=d.clip_z)
     return train_graphs, val_graph, test_graph, pmapping, bmapping, train_mean
 
@@ -72,7 +81,7 @@ def build_model(cfg, graph, pmapping, bmapping):
     return SeasonOBPModel(num_pitchers=len(pmapping), num_batters=len(bmapping),
                           pitcher_in=graph["pitcher"].x.shape[1], batter_in=graph["batter"].x.shape[1],
                           embed_dim=m.embed_dim, hidden=m.hidden, num_layers=m.num_layers, dropout=m.dropout,
-                          weighted=cfg.data.edge_weight == "pa")
+                          weighted=cfg.data.edge_weight == "pa", residual=cfg.model.residual_on == "ridge")
 
 
 def label_seasons(cfg):

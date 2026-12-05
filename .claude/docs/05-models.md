@@ -31,7 +31,7 @@ handling and in the prediction head.
 
 ```python
 SeasonOBPModel(num_pitchers, num_batters, pitcher_in, batter_in,
-               embed_dim=16, hidden=64, num_layers=2, dropout=0.0)
+               embed_dim=16, hidden=64, num_layers=2, dropout=0.0, weighted=False, residual=False)
 ```
 
 | Arg | Type | Meaning |
@@ -45,6 +45,7 @@ SeasonOBPModel(num_pitchers, num_batters, pitcher_in, batter_in,
 | `num_layers` | int | number of `HeteroConv` layers; **0 = no message passing** (an MLP on batter features) |
 | `dropout` | float | applied after each conv layer (and to the MLP input when `num_layers=0`) |
 | `weighted` | bool | False: `SAGEConv` (unweighted neighbor mean). True: `GraphConv(aggr="add")` fed `data.edge_weight_dict`, a PA-weighted mean since weights sum to 1 per node [04.12]. `build_model` sets it from `data.edge_weight == "pa"` |
+| `residual` | bool | True: the prediction is `data["batter"].base` (the ridge reference's prediction [12.8]) **plus** the network output, and the last `batter_mlp` layer is zero-initialized, so training starts exactly at ridge and learns a correction. `build_model` sets it from `model.residual_on == "ridge"`; `forward` raises `ValueError` if the graph has no `base` |
 
 **Layers**
 - `pitcher_emb`, `batter_emb`: `Embedding(N, embed_dim)` (only if `embed_dim > 0`)
@@ -58,10 +59,11 @@ Parameter names match the original two-layer model, so its checkpoints load with
 
 **`forward(data)`**: concatenates each node's stats with its embedding (if enabled; looked up by
 node index `0..N-1`, so node indices must be the global mapping), then runs the conv layers, each
-followed by ReLU and dropout. Returns `x_dict`.
+followed by ReLU and dropout. Returns `x_dict`; a residual model also puts the graph's base under `x_dict["batter_base"]`.
 
 **`predict_batter_OBP(x_dict)`**: returns `Tensor[num_batters]`, a prediction for **every** batter
-node. Callers apply `batter.mask`.
+node (plus `batter_base` for a residual model). Callers apply `batter.mask`. Permutation importance [07.3] of a
+residual model measures the correction only, since permuting `batter.x` leaves the ridge base unchanged.
 
 Notes: embeddings are tied to node indices, so the model only works with graphs built from the
 same `pmapping`/`bmapping`. Batters with no edges get only the self (root) term from SAGEConv.

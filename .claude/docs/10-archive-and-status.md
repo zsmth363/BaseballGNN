@@ -11,6 +11,7 @@
 - 10.8 Switch to MLB data sources and the PA/IP ≥ 50 pool (current data)
 - 10.9 Re-tuning on the current data (sweep, 5-seed test comparison, new defaults)
 - 10.10 Season-*s* edges and plate-appearance edge weights
+- 10.11 Residual on ridge
 
 ---
 
@@ -86,8 +87,7 @@ highly, which suggests noise rather than real signal.
 - Edge-level training loop for the matchup models [05.3–05.4].
 - ~~Re-enable the preprocessing writes; PA/IP ≥ 50 pool; new data sources~~ Done [03.7, 02.6, 10.8].
 - ~~Re-tune on the new data~~ Done [10.9]. The MLP and the 1-layer GNN significantly beat linear, tie ridge, and tie each other.
-- **Beat ridge / show graph value.** Ideas: add `xOBP`-style features and the residual-on-ridge model (start from the ridge fit,
-  learn a correction); ~~use season-*s* edges; weight edges by PA~~ done, no gain [10.10];
+- **Beat ridge / show graph value.** Ideas: add `xOBP`-style features; ~~residual-on-ridge model~~ done, ties ridge, the correction is tiny [10.11]; ~~use season-*s* edges; weight edges by PA~~ done, no gain [10.10];
   scale the 2020 minimums [10.2]. Rerun `feature-pca` [11] on the new features and save it to `analysis/`.
 
 ## 10.5 Batter feature experiment (current OBP, per-PA rates)
@@ -263,3 +263,35 @@ Conclusions:
 - **PA weighting barely matters** for 1 layer. It helps 2 layers somewhat (0.00166 → 0.00158, steadier across seeds), but 2 layers are still clearly worse.
 - **The graph still adds nothing over the MLP**, with or without these changes.
 - **New defaults:** `edge_season = "current"`, `edge_weight = "pa"` (no leakage, same accuracy). Default `pipeline` reproduces `final-gnn1-cur-pa-s42` exactly.
+
+## 10.11 Residual on ridge (2026-12-04, branch `residual-on-ridge`)
+
+New option `model.residual_on = "ridge"` (`--residual-on ridge`) [05.2, 12.8]: prediction = ridge reference prediction + network
+output, with the last layer zero-initialized so training starts exactly at ridge. Any value the graph adds would then show up
+directly as an improvement over ridge. Other settings are the defaults (current edges, PA weights, hidden 16, dropout 0.2, wd 1e-2, patience 100).
+
+**Validation** (3 seeds; runs `runs/tune-res-*`). Ridge val 0.00129; plain 1-layer GNN 0.00137, plain MLP 0.00133:
+
+| Layers | lr 1e-3 | lr 3e-3 | lr 1e-2 | lr 3e-2 |
+|---|---|---|---|---|
+| 0 (MLP) | 0.00127 | **0.00126** | 0.00127 | 0.00128 |
+| 1 (GNN) | 0.00128 | **0.00126** | 0.00128 | 0.00128 |
+
+Best epochs are 6–47: the correction starts overfitting almost immediately, so early stopping keeps a model close to ridge.
+
+**Test, 5 seeds, lr 3e-3** (`final-res-L1`, `final-res-L0`):
+
+| Model | Test MSE | vs linear | vs ridge (0.00125) |
+|---|---|---|---|
+| Residual GNN (1 layer) | 0.00126 ± 0.00003 | −0.00023 [−0.00034, −0.00012], significant | +0.00001 [−0.00002, +0.00003], tie |
+| Residual MLP | 0.00126 ± 0.00003 | −0.00023 [−0.00034, −0.00011], significant | +0.00001 [−0.00002, +0.00005], tie |
+| Plain GNN (10.10) | 0.00131 ± 0.00004 | −0.00017, significant | +0.00006, tie |
+
+- Residual GNN vs residual MLP: −0.000005 [−0.000033, +0.000022], tie. Residual GNN vs plain GNN: −0.000056 [−0.000145, +0.000033], tie.
+- The learned correction is small: mean |prediction − ridge| = 0.0024 OBP, against a ridge residual std of 0.035.
+
+Conclusions:
+- **Starting from ridge removes the GNN's gap to ridge** (+0.00006 → +0.00001) and narrows the interval, but **nothing beats ridge**.
+- **The graph still adds nothing**: with or without message passing the correction is the same size and accuracy.
+- Neither the batter features (via the MLP) nor the season-*s* matchup graph hold signal for next-season OBP that a linear
+  model on the batter features misses, at this data size. The default stays `residual_on = "none"`; the residual model is essentially ridge.
