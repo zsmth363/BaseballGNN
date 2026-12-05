@@ -168,7 +168,8 @@ feature experiment are in **[10.3]**, **[10.5]**. **All of that is on the old qu
 (MLB sources, PA/IP ≥ 50, 420 test batters) after re-tuning, the new default (1-layer GNN, lr 3e-2) and the MLP both **significantly
 beat linear** over 5 seeds (test 0.00134 / 0.00130 vs 0.00149). Both **tie ridge** (0.00125), and the GNN ties the MLP, so the graph
 has shown no value yet **[10.8, 10.9]**. Graphs now default to season-*s* matchup edges (no target-season leakage) with plate-appearance
-edge weights; that changed nothing measurable (test 0.00131) **[04.12, 10.10]**.
+edge weights; that changed nothing measurable (test 0.00131) **[04.12, 10.10]**. A residual model that learns a correction on top of
+ridge (`model.residual_on = "ridge"`) ties ridge (0.00126 vs 0.00125); its correction is tiny and the graph version ties the MLP version **[10.11]**.
 
 ## Common commands
 

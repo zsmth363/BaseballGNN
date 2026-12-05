@@ -102,6 +102,23 @@ def reference_predictions(refs, season, features=None, path=GNN_DATA_DIR):
     })
 
 
+def ridge_node_base(refs, season, bmapping, features=None, path=GNN_DATA_DIR):
+    """
+    Ridge reference predictions for every batter with features in `season`, laid out as a graph
+    node tensor (index = bmapping[ID]; 0 for batters absent that season). Used as the offset for
+    residual models (model.residual_on = "ridge").
+    """
+    import torch
+
+    cur = pd.read_csv(_batting_file(path, season))
+    X = _scale(refs["scaler"], batter_feature_frame(cur, features).add_prefix("f:")[refs["feature_columns"]].values,
+               refs["clip_z"])
+    base = torch.zeros(len(bmapping), dtype=torch.float32)
+    idx = torch.tensor([bmapping[i] for i in cur["ID"]], dtype=torch.long)
+    base[idx] = torch.tensor(refs["ridge"].predict(X), dtype=torch.float32)
+    return base
+
+
 def paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0):
     """
     Bootstrap CI for mean(model_err - ref_err), resampling batters and (if 2-D) seeds.

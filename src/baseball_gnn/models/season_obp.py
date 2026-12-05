@@ -18,6 +18,9 @@ class SeasonOBPModel(nn.Module):
         weighted: if True, each conv is a GraphConv with sum aggregation over the graph's
             `edge_weight` (normalized per destination node, so it is a weighted mean of neighbors);
             if False, SAGEConv with an unweighted mean. Same root + neighbor structure either way.
+        residual: if True, the prediction is data["batter"].base (the ridge reference's prediction,
+            set by pipeline.load_graphs) plus the network output, and the last layer starts at zero,
+            so training starts from the ridge prediction and learns a correction.
 
     Parameter names (conv1, conv2, pitcher_emb, batter_emb, batter_mlp.0/.2) match the original
     two-layer model, so its checkpoints still load with num_layers=2, dropout=0.
@@ -25,9 +28,10 @@ class SeasonOBPModel(nn.Module):
 
     def __init__(self, num_pitchers, num_batters,
                  pitcher_in, batter_in,
-                 embed_dim=16, hidden=64, num_layers=2, dropout=0.0, weighted=False):
+                 embed_dim=16, hidden=64, num_layers=2, dropout=0.0, weighted=False, residual=False):
         super().__init__()
         self.weighted = weighted
+        self.residual = residual
         self.embed_dim = embed_dim
         self.num_layers = num_layers
         self.dropout = dropout
@@ -57,6 +61,9 @@ class SeasonOBPModel(nn.Module):
             nn.ReLU(),
             nn.Linear(hidden, 1)
         )
+        if residual:
+            nn.init.zeros_(self.batter_mlp[2].weight)
+            nn.init.zeros_(self.batter_mlp[2].bias)
 
     def forward(self, data):
         """Returns x_dict = {"pitcher": [Np, d], "batter": [Nb, d]} after the conv layers."""
@@ -76,10 +83,15 @@ class SeasonOBPModel(nn.Module):
             x_dict = getattr(self, f"conv{i + 1}")(x_dict, data.edge_index_dict, **extra)
             x_dict = {k: F.dropout(torch.relu(v), self.dropout, self.training) for k, v in x_dict.items()}
 
+        if self.residual:
+            if "base" not in data["batter"]:
+                raise ValueError("residual model needs data['batter'].base (see pipeline.load_graphs)")
+            x_dict["batter_base"] = data["batter"].base
         return x_dict
 
     def predict_batter_OBP(self, x_dict):
         h = x_dict["batter"]
         if self.num_layers == 0:
             h = F.dropout(h, self.dropout, self.training)
-        return self.batter_mlp(h).squeeze(-1)
+        out = self.batter_mlp(h).squeeze(-1)
+        return out + x_dict["batter_base"] if self.residual else out

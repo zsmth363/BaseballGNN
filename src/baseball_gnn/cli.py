@@ -38,6 +38,8 @@ def _add_config_args(p):
     g.add_argument("--edge-season", choices=["next", "current"],
                    help="matchups for a season-s graph: next = season s+1 (legacy), current = season s")
     g.add_argument("--edge-weight", choices=["none", "pa"], help="weight neighbors by plate appearances")
+    g.add_argument("--residual-on", choices=["none", "ridge"],
+                   help="ridge: learn a correction on top of the ridge reference prediction")
     g.add_argument("--device", choices=["auto", "cpu", "cuda"])
     g.add_argument("--train-seasons", nargs="+", metavar="YEAR")
     g.add_argument("--val-season")
@@ -61,6 +63,7 @@ def _build_config(args):
         ("model", "embed_dim"): args.embed_dim,
         ("model", "num_layers"): args.num_layers,
         ("model", "dropout"): args.dropout,
+        ("model", "residual_on"): getattr(args, "residual_on", None),
         ("training", "weight_decay"): args.weight_decay,
         ("training", "patience"): args.patience,
         ("data", "label_all_train_seasons"): args.all_seasons,

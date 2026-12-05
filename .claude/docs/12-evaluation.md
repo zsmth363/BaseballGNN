@@ -8,6 +8,7 @@
 - 12.5 `paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0)`
 - 12.6 How the pipeline uses it
 - 12.7 Reading the results
+- 12.8 `ridge_node_base(refs, season, bmapping, features=None, path=GNN_DATA_DIR)` (residual models)
 
 ---
 
@@ -95,3 +96,14 @@ negative = model better. `p_better` is the share of replicates with `diff < 0`.
   See [10.7].
 - Ridge is the stronger reference on validation (0.00058 vs. 0.00074 for linear), though they tie on
   test (0.00068 each). Compare against both.
+
+## 12.8 `ridge_node_base(refs, season, bmapping, features=None, path=GNN_DATA_DIR)` (residual models)
+
+**Returns:** `Tensor[len(bmapping)]` with the ridge reference's prediction for every batter who has features in `season`
+(index `bmapping[ID]`), 0 for absent batters. Unlike `reference_predictions` it doesn't need a next-season target.
+
+With `model.residual_on = "ridge"`, `pipeline.load_graphs` [09.6] fits the references on `label_seasons(cfg)` (the same fit
+`test` uses) and stores this tensor as `graph["batter"].base` on every train, val, and test graph. The model adds it to its
+output [05.2]. On the training seasons the base is **in-sample** (ridge was fit on those rows), so the training residuals are
+slightly smaller than on val/test. With ~2,800 labels and ~79 features the gap is small. At initialization the model's val and test
+predictions equal ridge's to within 3e-8.

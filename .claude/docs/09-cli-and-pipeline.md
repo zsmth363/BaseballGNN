@@ -49,7 +49,7 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 | `--seed` | `seed` |
 | `--seeds SEED...` | one run per seed, named `<name>-s<seed>` (name defaults to a timestamp); overrides `--seed` |
 | `--epochs` (max), `--lr`, `--weight-decay`, `--patience`, `--device {auto,cpu,cuda}` | `training.*` |
-| `--num-layers`, `--hidden`, `--embed-dim`, `--dropout` | `model.*` |
+| `--num-layers`, `--hidden`, `--embed-dim`, `--dropout`, `--residual-on {none,ridge}` | `model.*` |
 | `--train-seasons YEAR...`, `--val-season`, `--test-season`, `--clip-z`, `--edge-season {next,current}`, `--edge-weight {none,pa}` | `data.*` |
 | `--all-seasons` / `--no-all-seasons` | `data.label_all_train_seasons` |
 | `--current-obp` / `--no-current-obp` | `features.include_current_obp` |
@@ -81,6 +81,7 @@ catches `FileExistsError` (run name taken), `FileNotFoundError` (no runs yet), a
 | `model.hidden` | **16** | 64 | conv/MLP width |
 | `model.embed_dim` | **0** | 16 | per-player embedding; 0 = none |
 | `model.dropout` | **0.2** | 0.0 | |
+| `model.residual_on` | "none" | "none" | "ridge": learn a correction to the ridge reference's prediction [05.2, 12.8, 10.11] |
 | `training.epochs` | **1000** | 149 | maximum epochs |
 | `training.lr` | **3e-2** | 1e-4 | AdamW learning rate (1e-3 until 2026-11-29; underfits on the PA ≥ 50 data [10.9]) |
 | `training.weight_decay` | **1e-2** | 0.0 | AdamW decoupled weight decay |
@@ -169,7 +170,7 @@ Their `metrics.json` files are still valid, and `compare` still reads them.
 | `resolve_device(name)` | `torch.device`; `"auto"` → CUDA if available, else CPU |
 | `new_run_dir(name=None)` | new `Path` under `RUNS_DIR`; raises `FileExistsError` if it exists |
 | `latest_run_dir()` | run with the newest `checkpoint.pt`; raises `FileNotFoundError` if none |
-| `load_graphs(cfg)` | `(train_graphs: list, val_graph, test_graph, pmapping, bmapping, train_mean)`, scaled with `cfg.data.clip_z` [04.2, 04.8] |
+| `load_graphs(cfg)` | `(train_graphs: list, val_graph, test_graph, pmapping, bmapping, train_mean)`, scaled with `cfg.data.clip_z` [04.2, 04.8]. With `model.residual_on = "ridge"` it also fits the references and sets `batter.base` on every graph [12.8] |
 | `label_seasons(cfg)` | feature seasons whose batters are labeled in training (all train seasons, or just the last) |
 | `prediction_table(model, graph, bmapping, refs, cfg, season, device)` | DataFrame `ID`, `target`, `gnn`, `linear`, `ridge` for the graph's labeled batters; joins GNN predictions (node index → ID via `bmapping`) to `evaluation.reference_predictions` [12.4]. Raises `RuntimeError` if the two batter sets or targets differ. |
 | `build_model(cfg, graph, pmapping, bmapping)` | `SeasonOBPModel` sized from the mappings, `graph`'s pitcher/batter `x` widths, and `cfg.model` |
