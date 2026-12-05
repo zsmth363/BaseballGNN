@@ -38,6 +38,8 @@ executable is installed into `.venv/Scripts/` by `pip install -e .` from `[proje
 | `test` | `--run DIR` (default: latest run with a checkpoint), `--show` | `pipeline.test` [09.5] |
 | `pipeline` | config options, `--with-data` (+ `--min-pa`, `--min-ip`), `--show` | optional fetch + preprocess, then train, then test on the new run; with `--seeds`, one run per seed followed by `compare` on them |
 | `compare` | `RUN...` (default: every tested run), `--out CSV` | `pipeline.compare` [09.8]: per-run and per-variant tables vs. the baseline and references, plus the pooled bootstrap [12.5] |
+| `rolling` | config options, `--name` (required), `--seeds`, `--test-seasons YEAR...` (default 2019–2024), `--first-season` (2015) | `pipeline.rolling` [12.9]: per test season *T*, train on first..*T*−2, validate on *T*−1, test on *T*; runs `<name>-T<T>-s<seed>`; resumes (skips runs with `metrics.json`); then `rolling-compare` on it |
+| `rolling-compare` | `NAME...`, `--out PATH` | `pipeline.rolling_compare` [12.9]: per-season and pooled MSE vs references (season-stratified bootstrap), and the first name vs each other |
 | `feature-pca` | `--config`, `--seasons YEAR...`, `--top-n`, `--n-pcs`, `--out-dir` | `feature_analysis.analyze` [11.6]; seasons default to the config's train seasons |
 
 **Config options** (on `train` and `pipeline`, added by `_add_config_args`):

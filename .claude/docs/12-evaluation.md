@@ -5,10 +5,11 @@
 - 12.2 `reference_table(seasons, features=None, path=GNN_DATA_DIR)`
 - 12.3 `fit_reference_models(train_seasons, features=None, clip_z=0.0, path=GNN_DATA_DIR)`
 - 12.4 `reference_predictions(refs, season, features=None, path=GNN_DATA_DIR)`
-- 12.5 `paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0)`
+- 12.5 `paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0, strata=None)`
 - 12.6 How the pipeline uses it
 - 12.7 Reading the results
 - 12.8 `ridge_node_base(refs, season, bmapping, features=None, path=GNN_DATA_DIR)` (residual models)
+- 12.9 Rolling-origin evaluation (`pipeline.rolling`, `rolling_compare`)
 
 ---
 
@@ -53,7 +54,7 @@ in `.alpha_`), `scaler` (`StandardScaler` for the ridge inputs), `clip_z`, `feat
 **Returns:** DataFrame `ID`, `target`, `linear`, `ridge` for every batter in `season` with a
 target in `season + 1`.
 
-## 12.5 `paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0)`
+## 12.5 `paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0, strata=None)`
 
 Bootstrap confidence interval for `mean(model squared error) - mean(reference squared error)`.
 
@@ -63,6 +64,8 @@ Bootstrap confidence interval for `mean(model squared error) - mean(reference sq
 - `ref_err`: reference squared errors, shape `[n_batters]`. The references are deterministic, so
   they have no seed axis.
 - `n_boot`, `ci`: replicates and confidence level. `seed`: RNG seed, so reports repeat exactly.
+- `strata`: optional label per batter (the test season when pooling folds). Batters are then resampled
+  **within** each stratum, so every replicate keeps each season's size [12.9].
 
 Each replicate resamples batters with replacement and, for 2-D input, seeds with replacement. The
 same batters are used for model and reference, so the comparison is **paired**. Resampling seeds
@@ -107,3 +110,20 @@ With `model.residual_on = "ridge"`, `pipeline.load_graphs` [09.6] fits the refer
 output [05.2]. On the training seasons the base is **in-sample** (ridge was fit on those rows), so the training residuals are
 slightly smaller than on val/test. With ~2,800 labels and ~79 features the gap is small. At initialization the model's val and test
 predictions equal ridge's to within 3e-8.
+
+## 12.9 Rolling-origin evaluation (`pipeline.rolling`, `rolling_compare`)
+
+One test season gives ~420 batters and wide intervals. `baseball-gnn rolling --name X --seeds ...` repeats the whole
+train/validate/test cycle for several test seasons *T* (`rolling_folds`): **train on 2015..*T*−2, early-stop on *T*−1, test on *T***
+(features *T*, targets *T*+1). Everything except the seasons comes from the config and flags. Hyperparameters were tuned on the
+2022 validation season [10.9], so later folds are not perfectly clean of that choice. Runs are `runs/X-T<T>-s<seed>`
+(`rolling_run_name`); finished ones are skipped, so an interrupted run resumes.
+
+`rolling_compare(names)` returns three DataFrames:
+- `per_fold`: per variant and season: n, model / linear / ridge / mean-baseline MSE, and diff vs ridge with a CI over that season.
+- `pooled`: all seasons' test batter-seasons concatenated (seeds present in every fold only). Diff vs linear and ridge with
+  the bootstrap **stratified by season** (`strata`), resampling seeds too.
+- `pairwise`: `names[0]` vs each other name, same bootstrap, with the other variant's errors averaged over its seeds.
+
+The references are refit per fold on that fold's training seasons. A batter appears once per test season, so the same player
+can be in several folds; the bootstrap treats batter-seasons as independent.

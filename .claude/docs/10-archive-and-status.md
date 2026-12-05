@@ -12,6 +12,7 @@
 - 10.9 Re-tuning on the current data (sweep, 5-seed test comparison, new defaults)
 - 10.10 Season-*s* edges and plate-appearance edge weights
 - 10.11 Residual on ridge
+- 10.12 Rolling-origin evaluation (test seasons 2019–2024)
 
 ---
 
@@ -78,7 +79,7 @@ highly, which suggests noise rather than real signal.
   OBP + GNN correction, initialized at the linear fit; (2) `edge-season`: build graphs from season
   *s* edges so no target-season information leaks [10.2]; (3) `pa-weighting`: weight the loss by
   next-season PA. Success = pooled CI upper bound below 0 vs. both references, with season-*s* edges.
-- Evaluate on more than one test season (rolling origin) to narrow the intervals. 84 test batters
+- ~~Evaluate on more than one test season (rolling origin)~~ Done [12.9, 10.12]; intervals are ~4× narrower. 84 test batters
   give ±0.00012 [10.7].
 - Tune the MLP variant (it was still improving at 1000 epochs).
 - ~~Label every training season~~ Done (`data.label_all_train_seasons`).
@@ -295,3 +296,42 @@ Conclusions:
 - **The graph still adds nothing**: with or without message passing the correction is the same size and accuracy.
 - Neither the batter features (via the MLP) nor the season-*s* matchup graph hold signal for next-season OBP that a linear
   model on the batter features misses, at this data size. The default stays `residual_on = "none"`; the residual model is essentially ridge.
+
+## 10.12 Rolling-origin evaluation (2026-12-05, branch `rolling-origin`)
+
+`baseball-gnn rolling` [12.9], test seasons 2019–2024 (train 2015..*T*−2, validate *T*−1, test *T*), 5 seeds each, 2,396 test
+batter-seasons. Variants: plain GNN (default config, lr 3e-2), plain MLP (0 layers, lr 1e-2), residual GNN and residual MLP
+(`residual_on = "ridge"`, lr 3e-3). Runs `runs/roll-{gnn,mlp,res-gnn,res-mlp}-T*-s*`; tables in `analysis/rolling/rolling_*.csv`.
+
+**Test MSE per season** (mean over 5 seeds):
+
+| Test season (target) | n | Plain GNN | Plain MLP | Residual GNN | Residual MLP | Ridge | Linear |
+|---|---|---|---|---|---|---|---|
+| 2019 (2020, short) | 367 | 0.00255 | 0.00247 | 0.00242 | 0.00240 | 0.00243 | 0.00252 |
+| 2020 (short) | 359 | **0.01363** | 0.00161 | 0.00160 | 0.00162 | 0.00156 | 0.00178 |
+| 2021 (val 2020) | 414 | **0.00448** | 0.00162 | 0.00169 | 0.00169 | 0.00158 | 0.00173 |
+| 2022 | 423 | 0.00141 | 0.00135 | 0.00130 | 0.00130 | 0.00135 | 0.00153 |
+| 2023 | 420 | 0.00131 | 0.00130 | 0.00126 | 0.00126 | 0.00125 | 0.00149 |
+| 2024 | 413 | 0.00135 | 0.00125 | 0.00124 | 0.00124 | 0.00124 | 0.00141 |
+
+**Pooled** (bootstrap stratified by season): ridge 0.00155, linear 0.00173.
+
+| Model | MSE | vs linear | vs ridge |
+|---|---|---|---|
+| Residual GNN | 0.00157 | −0.00016 [−0.00022, −0.00010], significant | +0.00002 [−0.00000, +0.00004], tie |
+| Residual MLP | 0.00157 | −0.00016 [−0.00022, −0.00010], significant | +0.00002 [−0.00000, +0.00003], tie |
+| Plain MLP | 0.00158 | −0.00014 [−0.00021, −0.00008], significant | +0.00003 [−0.00001, +0.00008], tie |
+| Plain GNN | 0.00392 | +0.00219, worse | +0.00237 [+0.00027, +0.00612], **significantly worse** |
+
+Pairwise: residual GNN vs residual MLP −0.000002 [−0.00002, +0.00002], tie; vs plain MLP −0.00002 [−0.00005, +0.00002], tie;
+vs plain GNN −0.00235, significant.
+
+Conclusions:
+- **The plain GNN is unstable around 2020.** Seeds blow up on the 2020 test season (seed 42: 0.0487, ~30× ridge; seeds 2, 3: ~0.0076)
+  and when 2020 is the validation season (2021 fold, seed 42 stopped at epoch 2 with 0.0158). The 2020 graph is unusual (60 games,
+  81 pitchers in the pool), and the plain MLP is stable on the same folds, so the failure comes from message passing on an
+  atypical graph. On 2022–2024 the plain GNN is still the worst of the four.
+- **Nothing beats ridge** across six seasons. Intervals are ~4× narrower than with one season (±0.00002 vs ±0.00009), so any gain
+  over ridge larger than about 0.00004 (≈3%) would have shown.
+- **The graph adds nothing**: residual GNN and residual MLP are identical to within 0.00002.
+- The residual models are the safest neural option (never far from ridge), but ridge itself is as good and simpler.

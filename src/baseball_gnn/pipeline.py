@@ -344,3 +344,126 @@ def _pooled_bootstrap(run_dirs):
         out |= {f"diff_vs_{ref}": b["diff"], f"{ref}_ci_low": b["ci_low"], f"{ref}_ci_high": b["ci_high"],
                 f"sig_beats_{ref}": b["ci_high"] < 0}
     return out
+
+
+# ---------------------------------------------------------------- rolling-origin evaluation
+
+def rolling_folds(test_seasons, first_season="2015"):
+    """(train_seasons, val_season, test_season) per test season T: train first..T-2, validate T-1, test T."""
+    folds = []
+    for t in map(int, test_seasons):
+        train = [str(y) for y in range(int(first_season), t - 1)]
+        if len(train) < 1:
+            raise ValueError(f"Test season {t} leaves no training seasons after {first_season}")
+        folds.append((train, str(t - 1), str(t)))
+    return folds
+
+
+def rolling_run_name(name, test_season, seed):
+    return f"{name}-T{test_season}-s{seed}"
+
+
+def rolling(cfg: RunConfig, test_seasons, seeds, name, first_season="2015"):
+    """
+    Rolling-origin evaluation: for each test season T (features T, targets T+1), train on
+    first_season..T-2, early-stop on T-1, test on T, for every seed. Runs are named
+    <name>-T<T>-s<seed>; ones that already have metrics.json are skipped, so a stopped run resumes.
+    Everything else (model, features, edges, lr, ...) comes from cfg.
+
+    Returns: list of run directories.
+    """
+    import copy
+
+    run_dirs = []
+    for train_seasons, val_season, test_season in rolling_folds(test_seasons, first_season):
+        for seed in seeds:
+            run_dir = RUNS_DIR / rolling_run_name(name, test_season, seed)
+            if not (run_dir / "metrics.json").exists():
+                if not (run_dir / CHECKPOINT).exists():
+                    if run_dir.exists():
+                        raise FileExistsError(f"{run_dir} exists without a checkpoint; delete it to retrain")
+                    c = copy.deepcopy(cfg)
+                    c.seed = seed
+                    c.data.train_seasons, c.data.val_season, c.data.test_season = train_seasons, val_season, test_season
+                    train(c, run_name=run_dir.name)
+                test(run_dir)
+            run_dirs.append(run_dir)
+    return run_dirs
+
+
+def _rolling_errors(name):
+    """
+    Collect one rolling variant's test predictions.
+
+    Returns:
+        (folds, model_err [n_seeds, N], ref_err {ref: [N]}, target [N], strata [N] test season),
+        batters concatenated fold by fold (sorted by ID within a fold); only seeds present in every fold.
+    """
+    import re
+
+    found = {}
+    for d in RUNS_DIR.glob(f"{name}-T*-s*"):
+        m = re.fullmatch(re.escape(name) + r"-T(\d{4})-s(\d+)", d.name)
+        if m and (d / "predictions_test.csv").exists():
+            found.setdefault(m.group(1), {})[int(m.group(2))] = d
+    if not found:
+        raise FileNotFoundError(f"No tested rolling runs named {name}-T<season>-s<seed> in {RUNS_DIR}")
+    seeds = sorted(set.intersection(*(set(v) for v in found.values())))
+    folds = sorted(found)
+    model, refs, target, strata, baseline = [], {r: [] for r in REFERENCES}, [], [], {}
+    for t in folds:
+        tables = [pd.read_csv(found[t][s] / "predictions_test.csv").sort_values("ID").reset_index(drop=True) for s in seeds]
+        model.append(np.stack([(x["gnn"] - x["target"]).to_numpy() ** 2 for x in tables]))
+        for r in REFERENCES:
+            refs[r].append((tables[0][r] - tables[0]["target"]).to_numpy() ** 2)
+        target.append(tables[0]["target"].to_numpy())
+        strata += [t] * len(tables[0])
+        baseline[t] = json.loads((found[t][seeds[0]] / "metrics.json").read_text())["test_baseline_mse"]
+    return (folds, seeds, np.concatenate(model, axis=1), {r: np.concatenate(v) for r, v in refs.items()},
+            np.concatenate(target), np.array(strata), baseline)
+
+
+def rolling_compare(names):
+    """
+    Summarize rolling-origin variants.
+
+    Returns:
+        (per_fold, pooled, pairwise) DataFrames.
+        per_fold: one row per variant and test season (n, model / linear / ridge / mean-baseline MSE,
+            diff vs ridge with a 95% CI over that fold's batters and seeds).
+        pooled: one row per variant over all folds: MSEs, and the season-stratified paired bootstrap vs
+            linear and ridge (sig_beats_<ref> = CI upper bound below 0).
+        pairwise: names[0] vs each other variant, same stratified bootstrap (other variant's errors
+            averaged over its seeds). Variants must cover the same test seasons.
+    """
+    per_fold, pooled, errs = [], [], {}
+    for name in names:
+        folds, seeds, model_err, ref_err, target, strata, baseline = _rolling_errors(name)
+        errs[name] = (folds, model_err, strata)
+        for t in folds:
+            sel = strata == t
+            b = paired_bootstrap(model_err[:, sel], ref_err["ridge"][sel])
+            per_fold.append({"name": name, "test_season": t, "n": int(sel.sum()), "seeds": len(seeds),
+                             "mse": float(model_err[:, sel].mean()),
+                             **{f"{r}_mse": float(ref_err[r][sel].mean()) for r in REFERENCES},
+                             "mean_baseline_mse": baseline[t],
+                             "diff_vs_ridge": b["diff"], "ridge_ci_low": b["ci_low"], "ridge_ci_high": b["ci_high"]})
+        row = {"name": name, "folds": " ".join(folds), "n": len(target), "seeds": len(seeds),
+               "mse": float(model_err.mean()), **{f"{r}_mse": float(ref_err[r].mean()) for r in REFERENCES}}
+        for r in REFERENCES:
+            b = paired_bootstrap(model_err, ref_err[r], strata=strata)
+            row |= {f"diff_vs_{r}": b["diff"], f"{r}_ci_low": b["ci_low"], f"{r}_ci_high": b["ci_high"],
+                    f"sig_beats_{r}": b["ci_high"] < 0}
+        pooled.append(row)
+
+    pairwise = []
+    first = names[0]
+    for other in names[1:]:
+        fa, ea, sa = errs[first]
+        fb, eb, sb = errs[other]
+        if fa != fb or not np.array_equal(sa, sb):
+            raise RuntimeError(f"{first} and {other} cover different test seasons or batters")
+        b = paired_bootstrap(ea, eb.mean(axis=0), strata=sa)
+        pairwise.append({"model": first, "vs": other, "diff": b["diff"], "ci_low": b["ci_low"],
+                         "ci_high": b["ci_high"], "significant": b["ci_high"] < 0 or b["ci_low"] > 0})
+    return pd.DataFrame(per_fold), pd.DataFrame(pooled), pd.DataFrame(pairwise)

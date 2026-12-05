@@ -119,7 +119,7 @@ def ridge_node_base(refs, season, bmapping, features=None, path=GNN_DATA_DIR):
     return base
 
 
-def paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0):
+def paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0, strata=None):
     """
     Bootstrap CI for mean(model_err - ref_err), resampling batters and (if 2-D) seeds.
 
@@ -130,6 +130,8 @@ def paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0):
         n_boot: bootstrap replicates.
         ci: confidence level.
         seed: RNG seed (fixed so reports are repeatable).
+        strata: optional label per batter (e.g. test season); batters are then resampled within each
+            stratum, so every replicate keeps each stratum's size (rolling-origin pooling [12.9]).
 
     Returns:
         {"diff": observed mean difference, "ci_low": float, "ci_high": float,
@@ -139,10 +141,14 @@ def paired_bootstrap(model_err, ref_err, n_boot=10000, ci=0.95, seed=0):
     ref_err = np.asarray(ref_err, dtype=float)
     n_seeds, n = model_err.shape
     rng = np.random.default_rng(seed)
+    groups = [np.flatnonzero(np.asarray(strata) == s) for s in np.unique(strata)] if strata is not None else None
 
     diffs = np.empty(n_boot)
     for b in range(n_boot):
-        bi = rng.integers(0, n, n)
+        if groups is None:
+            bi = rng.integers(0, n, n)
+        else:
+            bi = np.concatenate([g[rng.integers(0, len(g), len(g))] for g in groups])
         si = rng.integers(0, n_seeds, n_seeds)
         diffs[b] = model_err[np.ix_(si, bi)].mean() - ref_err[bi].mean()
 
